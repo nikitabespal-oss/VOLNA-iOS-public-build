@@ -158,9 +158,9 @@ struct ArtistPage: Decodable {
             let landing: RecommendationLanding = try await request("landing3", query: ["blocks": "personalplaylists,new-releases,new-playlists,chart", "eitherUserId": user])
             return landing.sections
         }
-        struct Chart: Decodable { let title: String?; let chart: [Entry]; struct Entry: Decodable { let track: Track? } }
+        struct Chart: Decodable { let title: String?; let chart: Playlist }
         let chart: Chart = try await request("landing3/chart")
-        return [RecommendationSection(id: "chart", title: chart.title ?? "Чарт", tracks: chart.chart.compactMap(\.track))]
+        return [RecommendationSection(id: "chart", title: chart.title ?? "Чарт", tracks: (chart.chart.tracks ?? []).compactMap(\.track))]
     }
     func waveSettings() async throws -> WaveSettingsPayload { try await request("rotor/wave/settings", query: ["seeds": "user:onyourwave"]) }
     func waveGenres() async throws -> [WaveStation] {

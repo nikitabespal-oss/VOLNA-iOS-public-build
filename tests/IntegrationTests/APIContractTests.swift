@@ -144,6 +144,12 @@ final class StubURLProtocol: URLProtocol {
         XCTAssertEqual(sections[0].playlists.first?.title, "Плейлист дня")
         XCTAssertEqual(sections[0].albums.first?.id.value, "3")
     }
+    func testGuestChartUsesNestedPlaylistFromLiveAPIShape() async throws {
+        let api = api(json: #"{"result":{"title":"Чарт","chart":{"kind":1,"title":"Чарт","owner":{"uid":7},"tracks":[{"track":{"id":"101","title":"Трек"}}]}}}"#)
+        let sections = try await api.recommendations()
+        XCTAssertEqual(sections.first?.tracks.first?.id.value, "101")
+        XCTAssertNil(StubURLProtocol.receivedAuthorization)
+    }
     func testModernRawStreamWorksWithoutPlusStatusAndKeepsClientSignatureHeader() async throws {
         let api = api(json: "{}", credentials: AuthTokens(accessToken: "fixture-token", refreshToken: nil, expiresAt: nil))
         StubURLProtocol.handler = { request in
