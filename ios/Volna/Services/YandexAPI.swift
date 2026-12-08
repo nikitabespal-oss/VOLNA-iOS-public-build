@@ -153,12 +153,53 @@ struct ArtistPage: Decodable {
     func playlist(user: String, kind: String) async throws -> Playlist { try await request("users/\(segment(user))/playlists/\(segment(kind))") }
     func album(_ id: String) async throws -> Album { try await request("albums/\(segment(id))/with-tracks") }
     func artist(_ id: String) async throws -> ArtistPage { try await request("artists/\(segment(id))/brief-info") }
+    func recommendations(user: String? = nil) async throws -> [RecommendationSection] {
+        if let user {
+            let landing: RecommendationLanding = try await request("landing3", query: ["blocks": "personalplaylists,new-releases,new-playlists,chart", "eitherUserId": user])
+            return landing.sections
+        }
+        struct Chart: Decodable { let title: String?; let chart: [Entry]; struct Entry: Decodable { let track: Track? } }
+        let chart: Chart = try await request("landing3/chart")
+        return [RecommendationSection(id: "chart", title: chart.title ?? "Чарт", tracks: chart.chart.compactMap(\.track))]
+    }
+    func waveSettings() async throws -> WaveSettingsPayload { try await request("rotor/wave/settings", query: ["seeds": "user:onyourwave"]) }
+    func waveGenres() async throws -> [WaveStation] {
+        struct Entry: Decodable { let station: WaveStation? }
+        let entries: [Entry] = try await request("rotor/stations/list", query: ["language": "ru"])
+        var known: Set<String> = []
+        return entries.compactMap(\.station).filter { station in
+            guard station.id?.type == "genre", let seed = station.seed else { return false }
+            return known.insert(seed).inserted
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+    func startWave(seeds: [String], queue: [String] = []) async throws -> RadioBatch {
+        try await request("rotor/session/new", method: "POST", json: ["seeds": seeds, "queue": queue, "includeTracksInResponse": true, "includeWaveModel": false])
+    }
+    func waveTracks(session: String, queue: [String]) async throws -> RadioBatch {
+        try await request("rotor/session/\(segment(session))/tracks", method: "POST", json: ["queue": queue])
+    }
+    func waveFeedback(session: String, batch: String?, type: String, track: String? = nil, played: Double? = nil) async throws {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var event: [String: Any] = ["type": type, "timestamp": formatter.string(from: Date())]
+        if let track { event["trackId"] = track }
+        if let played { event["totalPlayedSeconds"] = max(0, played) }
+        var body: [String: Any] = ["event": event, "from": "radio-mobile-user-onyourwave"]
+        if let batch { body["batchId"] = batch }
+        struct Ack: Decodable {}
+        let _: Ack = try await request("rotor/session/\(segment(session))/feedback", method: "POST", json: body)
+    }
     func setLike(_ track: Track, user: String, liked: Bool) async throws {
         struct Result: Decodable { let revision: Int? }
         let _: Result = try await request("users/\(segment(user))/likes/tracks/\(liked ? "add-multiple" : "remove")", method: "POST", form: ["track-ids": track.playbackID])
     }
 
     func stream(for track: Track) async throws -> StreamDescriptor {
+        if signedIn {
+            do { return try await fileStream(for: track) }
+            catch is CancellationError { throw CancellationError() }
+            catch { /* Older accounts and servers can still use download-info. */ }
+        }
         struct Variant: Decodable {
             let codec: String; let bitrateInKbps: Int?; let preview: Bool?
             let downloadInfoUrl: String; let direct: Bool?
@@ -183,6 +224,25 @@ struct ArtistPage: Decodable {
         return StreamDescriptor(url: url, preview: variant.preview ?? false, bitrate: variant.bitrateInKbps ?? 0)
     }
 
+    private func fileStream(for track: Track) async throws -> StreamDescriptor {
+        struct File: Decodable {
+            let trackId: MusicID; let codec: String; let bitrate: Int?
+            let transport: String; let url: String
+        }
+        struct Result: Decodable { let downloadInfo: File }
+        let timestamp = String(Int(Date().timeIntervalSince1970))
+        let codecs = ["aac-mp4", "aac", "mp3"]
+        let message = timestamp + track.id.value + "nq" + codecs.joined() + "raw"
+        let key = SymmetricKey(data: Data("kzqU4XhfCaY6B6JTHODeq5".utf8))
+        let signature = Data(HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: key)).base64EncodedString().dropLast()
+        let result: Result = try await request("get-file-info", query: ["ts": timestamp, "trackId": track.id.value,
+            "quality": "nq", "codecs": codecs.joined(separator: ","), "transports": "raw", "sign": String(signature)],
+            headers: ["X-Yandex-Music-Client": "YandexMusicDesktopAppWindows/5.95.0"])
+        let file = result.downloadInfo
+        guard file.trackId == track.id, file.transport == "raw", codecs.contains(file.codec) else { throw MusicError.unavailable }
+        return StreamDescriptor(url: try trustedURL(file.url), preview: false, bitrate: file.bitrate ?? 0)
+    }
+
     func lyrics(for track: Track) async throws -> LyricsDocument {
         guard tokens != nil else { throw MusicError.unauthorized }
         struct Descriptor: Decodable { let downloadUrl: String }
@@ -202,7 +262,7 @@ struct ArtistPage: Decodable {
         throw MusicError.noLyrics
     }
 
-    private func request<T: Decodable>(_ path: String, method: String = "GET", query: [String: String] = [:], form: [String: String]? = nil, retry: Bool = true) async throws -> T {
+    private func request<T: Decodable>(_ path: String, method: String = "GET", query: [String: String] = [:], form: [String: String]? = nil, json: [String: Any]? = nil, headers: [String: String] = [:], retry: Bool = true) async throws -> T {
         let expected = generation
         try await refreshIfNeeded()
         guard generation == expected else { throw CancellationError() }
@@ -211,22 +271,26 @@ struct ArtistPage: Decodable {
         var req = URLRequest(url: components.url!)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("VOLNA/0.1 (iOS)", forHTTPHeaderField: "User-Agent")
+        req.setValue("ru", forHTTPHeaderField: "Accept-Language")
+        req.setValue("YandexMusicAndroid/24023621", forHTTPHeaderField: "X-Yandex-Music-Client")
+        req.setValue("VOLNA/0.3 (iOS)", forHTTPHeaderField: "User-Agent")
+        for (key, value) in headers { req.setValue(value, forHTTPHeaderField: key) }
         if let tokens { req.setValue("OAuth " + tokens.accessToken, forHTTPHeaderField: "Authorization") }
         if let form { req.httpBody = formData(form); req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type") }
+        if let json { req.httpBody = try JSONSerialization.data(withJSONObject: json); req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, response) = try await session.data(for: req)
         try Task.checkCancellation()
         guard expected == generation else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else { throw MusicError.invalidResponse }
         if http.statusCode == 401, retry, tokens?.refreshToken != nil {
             try await refreshIfNeeded(force: true)
-            return try await request(path, method: method, query: query, form: form, retry: false)
+            return try await request(path, method: method, query: query, form: form, json: json, headers: headers, retry: false)
         }
         if method == "GET", retry, [429, 502, 503, 504].contains(http.statusCode) {
             let delay = min(10, max(1, Double(http.value(forHTTPHeaderField: "Retry-After") ?? "2") ?? 2))
             try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard expected == generation else { throw CancellationError() }
-            return try await request(path, method: method, query: query, form: form, retry: false)
+            return try await request(path, method: method, query: query, form: form, json: json, headers: headers, retry: false)
         }
         try check(http.statusCode)
         return try JSONDecoder().decode(APIEnvelope<T>.self, from: data).result

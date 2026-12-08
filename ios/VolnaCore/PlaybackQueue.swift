@@ -32,6 +32,11 @@ public struct PlaybackQueue: Sendable {
         guard tracks.indices.contains(index) else { return nil }
         self.index = index; return current
     }
+    public mutating func append(_ additions: [Track]) {
+        var known = Set(tracks.map(\.id))
+        let fresh = additions.filter { known.insert($0.id).inserted }
+        tracks += fresh; original += fresh
+    }
     public mutating func toggleShuffle() {
         guard let current else { return }
         if shuffled {

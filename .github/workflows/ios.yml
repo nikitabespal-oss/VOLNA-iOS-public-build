@@ -24,7 +24,7 @@ jobs:
           xcrun simctl boot "$DEVICE" || true
       - name: Generate project
         run: |
-          swift scripts/make_icon.swift
+          test -f ios/Volna/Assets.xcassets/AppIcon.appiconset/AppIcon.png
           brew install xcodegen
           cd ios
           xcodegen generate
@@ -34,6 +34,26 @@ jobs:
         working-directory: ios
         run: |
           xcodebuild -project Volna.xcodeproj -scheme Volna -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath device-build CODE_SIGNING_ALLOWED=NO build > device-build.log 2>&1 || { tail -160 device-build.log; exit 1; }
+      - name: Package IPA for signing with your certificate
+        id: package
+        if: always() && steps.device-build.outcome == 'success'
+        run: |
+          APP=ios/device-build/Build/Products/Release-iphoneos/Volna.app
+          test -f "$APP/Volna"
+          codesign --force --sign - --timestamp=none "$APP"
+          mkdir -p output/Payload
+          cp -R "$APP" output/Payload/
+          cd output
+          zip -qry VOLNA-0.3.0-unsigned.ipa Payload
+          shasum -a 256 VOLNA-0.3.0-unsigned.ipa > VOLNA-SHA256.txt
+      - uses: actions/upload-artifact@v4
+        if: steps.package.outcome == 'success'
+        with:
+          name: VOLNA-IPA
+          path: |
+            output/*.ipa
+            output/*.txt
+          retention-days: 14
       - name: Build simulator tests
         id: simulator-build
         timeout-minutes: 10
@@ -59,18 +79,6 @@ jobs:
             sleep 3
             xcrun simctl io "$SIMULATOR_ID" screenshot "output/VOLNA-$SCREEN.png"
           done
-      - name: Package IPA for signing with your certificate
-        id: package
-        if: always() && steps.device-build.outcome == 'success'
-        run: |
-          APP=ios/device-build/Build/Products/Release-iphoneos/Volna.app
-          test -f "$APP/Volna"
-          codesign --force --sign - --timestamp=none "$APP"
-          mkdir -p output/Payload
-          cp -R "$APP" output/Payload/
-          cd output
-          zip -qry VOLNA-0.2.0-unsigned.ipa Payload
-          shasum -a 256 VOLNA-0.2.0-unsigned.ipa > VOLNA-SHA256.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

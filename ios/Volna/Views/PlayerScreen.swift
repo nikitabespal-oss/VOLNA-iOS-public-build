@@ -75,8 +75,8 @@ struct PlayerScreen: View {
             Spacer()
             Button { sheet = .queue } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "music.note.list").font(.system(size: 16))
-                    Text("Плейлист").font(.system(size: 15, weight: .semibold))
+                    Image(systemName: playback.isWave ? "waveform" : "music.note.list").font(.system(size: 16))
+                    Text(playback.isWave ? "Моя волна" : "Плейлист").font(.system(size: 15, weight: .semibold))
                     Text("\(playback.queue.tracks.count)").font(.system(size: 11, weight: .bold))
                         .foregroundStyle(.black).frame(width: 19, height: 19).background(.white, in: Circle())
                 }.padding(.horizontal, 15).frame(height: 44).glassSurface(radius: 24)
@@ -138,7 +138,7 @@ struct PlayerScreen: View {
             Button(action: playback.cycleRepeat) {
                 Image(systemName: playback.queue.repeatMode == .one ? "repeat.1" : "repeat").font(.system(size: 21))
                     .opacity(playback.queue.repeatMode == .off ? 0.4 : 1).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }.accessibilityLabel("Повтор")
+            }.accessibilityLabel("Повтор").disabled(playback.isWave)
             Button { playback.previous() } label: {
                 Image(systemName: "backward.end.fill").font(.system(size: 25)).frame(maxWidth: .infinity, maxHeight: .infinity)
             }.accessibilityLabel("Предыдущий трек")
@@ -153,7 +153,7 @@ struct PlayerScreen: View {
             }.accessibilityLabel("Следующий трек")
             Button(action: playback.toggleShuffle) {
                 Image(systemName: "shuffle").font(.system(size: 21)).opacity(playback.queue.shuffled ? 1 : 0.4).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }.accessibilityLabel("Перемешивание")
+            }.accessibilityLabel("Перемешивание").disabled(playback.isWave)
         }.buttonStyle(.plain).padding(.horizontal, 14).glassSurface(radius: 42)
     }
 

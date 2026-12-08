@@ -2,6 +2,12 @@ import SwiftUI
 
 struct HomeScreen: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var playback: PlaybackService
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("waveShakeEnabled") private var shakeEnabled = true
+    @StateObject private var shake = ShakeMonitor()
+    @State private var waveSettingsPresented = false
+    @State private var waveBurst = 0
     var body: some View {
         TrackingScrollView {
             VStack(alignment: .leading, spacing: 30) {
@@ -11,21 +17,38 @@ struct HomeScreen: View {
                     if model.isDemo { Text("ДЕМО").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary) }
                 }.padding(.top, 14)
                 VStack(alignment: .leading, spacing: 8) {
-                    DotWave().frame(height: 230)
+                    DotWave(active: playback.isWave && playback.isPlaying, burst: waveBurst).frame(height: 250)
+                        .onTapGesture { remixWave() }
                     HStack(alignment: .center, spacing: 16) {
                         VStack(alignment: .leading, spacing: 7) {
-                            Text("Треки, чтобы\nвыдохнуть").font(.system(size: 34, weight: .heavy, design: .rounded)).tracking(-1.1)
-                            Text("Твой вкус").font(.title3).foregroundStyle(.secondary)
+                            Text("Моя волна").font(.system(size: 37, weight: .heavy, design: .rounded)).tracking(-1.1)
+                            Text("Музыка под тебя").font(.title3).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
                         Button {
-                            if !model.likedTracks.isEmpty { model.play(model.likedTracks.shuffled()) }
-                            else if model.account != nil { model.message = "Добавь любимые треки через поиск — они появятся здесь." }
-                            else { model.loginPresented = true }
+                            if playback.isWave { playback.toggle() }
+                            else { model.startWave() }
                         } label: {
-                            Image(systemName: "play.fill").font(.system(size: 26)).foregroundStyle(.black)
-                                .frame(width: 72, height: 72).background(.white, in: Circle())
-                        }.accessibilityLabel("Слушать любимые треки вперемешку").disabled(model.libraryLoading)
+                            Group {
+                                if playback.waveLoading, playback.track == nil { ProgressView().tint(.black) }
+                                else { Image(systemName: playback.isWave && playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 26)) }
+                            }.foregroundStyle(.black).frame(width: 72, height: 72).background(.white, in: Circle())
+                        }.accessibilityLabel("Моя волна").accessibilityIdentifier("start-my-wave")
+                            .disabled(playback.waveLoading && playback.track == nil)
+                    }
+                    HStack(spacing: 10) {
+                        Button { waveSettingsPresented = true } label: {
+                            Label("Настроить", systemImage: "slider.horizontal.3").font(.system(size: 14, weight: .medium))
+                                .padding(.horizontal, 17).padding(.vertical, 12).glassSurface(radius: 24)
+                        }.accessibilityIdentifier("wave-settings")
+                        Button { remixWave() } label: {
+                            Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 17)).frame(width: 44, height: 44).glassSurface(radius: 24)
+                        }.accessibilityLabel("Встряхнуть волну").accessibilityIdentifier("remix-wave")
+                        Spacer()
+                    }.buttonStyle(.plain).padding(.top, 16)
+                    if shakeEnabled { Text("Встряхни iPhone — услышь новое").font(.caption).foregroundStyle(.secondary).padding(.top, 5) }
+                    if let error = playback.errorMessage, playback.isWave || playback.track == nil {
+                        Text(error).font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
                     }
                 }
                 if model.account == nil, !model.isDemo {
@@ -42,6 +65,17 @@ struct HomeScreen: View {
                         ForEach(Array(model.recent.prefix(4).enumerated()), id: \.offset) { index, track in
                             TrackRow(track: track) { model.play(model.recent, at: index) }
                         }
+                    }
+                }
+                ForEach(model.recommendations) { section in
+                    RecommendationShelf(section: section)
+                }
+                if model.recommendationsLoading { ProgressView("Загружаем рекомендации…").frame(maxWidth: .infinity) }
+                if let error = model.recommendationsError {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Рекомендации пока не загрузились").font(.headline)
+                        Text(error).font(.footnote).foregroundStyle(.secondary)
+                        Button("Повторить") { Task { await model.loadRecommendations() } }
                     }
                 }
                 if !model.likedTracks.isEmpty {
@@ -73,7 +107,69 @@ struct HomeScreen: View {
                 }
                 if model.isDemo { Text("Демонстрационные композиции и короткий синтезированный звук. Для своей музыки войди в Яндекс.").font(.caption).foregroundStyle(.secondary) }
             }.pagePadding().padding(.bottom, 25)
-        }.refreshable { await model.loadLibrary() }.navigationBarTitleDisplayMode(.inline)
+        }.refreshable {
+            async let library: Void = model.loadLibrary()
+            async let home: Void = model.loadRecommendations()
+            _ = await (library, home)
+        }
+        .task(id: model.isDemo ? "demo" : model.account?.account.uid.value ?? "anonymous") { await model.loadRecommendations() }
+        .sheet(isPresented: $waveSettingsPresented) {
+            WaveSettingsScreen().presentationDragIndicator(.visible).presentationCornerRadius(30)
+        }
+        .onAppear { updateMotion() }
+        .onDisappear { shake.stop() }
+        .onChange(of: scenePhase) { _, _ in updateMotion() }
+        .onChange(of: shakeEnabled) { _, _ in updateMotion() }
+        .onChange(of: waveSettingsPresented) { _, _ in updateMotion() }
+        .onChange(of: model.playerPresented) { _, _ in updateMotion() }
+        .onChange(of: model.loginPresented) { _, _ in updateMotion() }
+        .onReceive(shake.events) { _ in remixWave() }
+        .sensoryFeedback(.impact(weight: .medium), trigger: waveBurst)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+    private func remixWave() {
+        guard !playback.waveLoading else { return }
+        waveBurst += 1; model.startWave()
+    }
+    private func updateMotion() {
+        if shakeEnabled, scenePhase == .active, !waveSettingsPresented, !model.playerPresented, !model.loginPresented { shake.start() }
+        else { shake.stop() }
+    }
+}
+
+private struct RecommendationShelf: View {
+    @EnvironmentObject private var model: AppModel
+    let section: RecommendationSection
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(section.title).font(.title2.bold())
+            if !section.tracks.isEmpty {
+                ForEach(Array(section.tracks.prefix(5).enumerated()), id: \.offset) { index, song in
+                    TrackRow(track: song) { model.play(section.tracks, at: index) }
+                }
+            }
+            if !section.albums.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 15) {
+                        ForEach(section.albums) { album in AlbumTile(album: album).frame(width: 155) }
+                    }
+                }
+            }
+            if !section.playlists.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 15) {
+                        ForEach(section.playlists) { playlist in
+                            NavigationLink(value: MusicRoute.playlist(user: playlist.owner.uid.value, kind: playlist.kind.value)) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ArtworkView(url: playlist.artworkURL, seed: playlist.id).frame(width: 155, height: 155)
+                                    Text(playlist.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                                }.frame(width: 155, alignment: .leading)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

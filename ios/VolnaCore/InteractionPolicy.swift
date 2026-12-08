@@ -26,5 +26,6 @@ public struct DockScrollPolicy: Sendable {
         if contentOffset <= 2, translation > 0 { hidden = false }
     }
     public mutating func endDrag() { lastTranslation = 0; direction = 0; distance = 0 }
+    public mutating func rebase(translation: Double) { lastTranslation = translation }
     public mutating func reset() { hidden = false; endDrag() }
 }

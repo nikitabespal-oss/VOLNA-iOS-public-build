@@ -41,11 +41,15 @@ final class VolnaUITests: XCTestCase {
         let navigation = app.descendants(matching: .any)["bottom-navigation"].firstMatch
         XCTAssertTrue(navigation.waitForExistence(timeout: 10))
         let scroll = app.scrollViews["music-scroll"].firstMatch
+        let mini = app.buttons["mini-player-open"]
+        XCTAssertLessThanOrEqual(scroll.frame.maxY, mini.frame.minY, "Music viewport must end above the mini-player")
+        XCTAssertLessThanOrEqual(mini.frame.maxY, navigation.frame.minY, "The mini-player must not cover the navigation")
         scroll.swipeUp()
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: navigation)], timeout: 5), .completed)
         XCTAssertTrue(app.buttons["mini-player-open"].exists)
         scroll.swipeDown()
         XCTAssertTrue(navigation.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(scroll.frame.maxY, mini.frame.minY)
     }
     func testMiniPlayerSwipesDoNotOpenPlayerAndKeepPauseState() {
         let app = XCUIApplication()

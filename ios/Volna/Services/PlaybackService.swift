@@ -12,6 +12,8 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     @Published private(set) var duration: Double = 0
     @Published private(set) var queue = PlaybackQueue()
     @Published private(set) var preview = false
+    @Published private(set) var isWave = false
+    @Published private(set) var waveLoading = false
     @Published var errorMessage: String?
     private let player = AVPlayer()
     private let api: YandexAPI
@@ -27,6 +29,16 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     private var requestID = UUID()
     private var wantsToPlay = false
     private var recoveryCount = 0
+    private var radioSession: String?
+    private var radioSeeds = ["user:onyourwave"]
+    private var radioBatches: [String: String] = [:]
+    private var radioGeneration = UUID()
+    private var radioTask: Task<Void, Never>?
+    private var feedbackTail: Task<Void, Never>?
+    private var advanceAfterRefill = false
+    private var reportedStart = false
+    private var listenedSeconds = 0.0
+    private var lastTick = ProcessInfo.processInfo.systemUptime
     var isPlaying: Bool { state == .playing || state == .buffering }
     var busy: Bool { state == .preparing || state == .buffering }
 
@@ -36,6 +48,9 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         tick = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main) { [weak self] time in
             Task { @MainActor in
                 guard let self, time.seconds.isFinite else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                if self.player.rate > 0 { self.listenedSeconds += min(1, max(0, now - self.lastTick)) }
+                self.lastTick = now
                 self.position = max(0, time.seconds)
                 if let length = self.player.currentItem?.duration.seconds, length.isFinite, length > 0, abs(length - self.duration) > 0.1 {
                     self.duration = length; self.updateNowPlaying()
@@ -46,7 +61,13 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
             Task { @MainActor in
                 guard let self, self.track != nil, self.state != .failed, self.state != .ended else { return }
                 switch self.player.timeControlStatus {
-                case .playing: self.state = .playing
+                case .playing:
+                    self.state = .playing
+                    if !self.reportedStart {
+                        self.reportedStart = true
+                        self.reportRadio("trackStarted", song: self.track)
+                        self.refillWaveIfNeeded()
+                    }
                 case .waitingToPlayAtSpecifiedRate: self.state = .buffering
                 case .paused: if self.state != .preparing { self.state = .paused }
                 @unknown default: break
@@ -60,33 +81,56 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     }
     func play(_ tracks: [Track], at index: Int = 0) {
         guard !tracks.isEmpty else { return }
+        reportRadio("skip", song: track, played: listenedSeconds)
+        clearRadio()
         queue.replace(tracks, startingAt: index)
         prepareCurrent()
     }
-    func select(_ index: Int) { if queue.select(index) != nil { prepareCurrent() } }
+    func select(_ index: Int) {
+        guard queue.tracks.indices.contains(index) else { return }
+        reportRadio("skip", song: track, played: listenedSeconds)
+        if queue.select(index) != nil { prepareCurrent(); refillWaveIfNeeded() }
+    }
     func next(automatic: Bool = false) {
+        guard !advanceAfterRefill else { return }
+        reportRadio(automatic ? "trackFinished" : "skip", song: track, played: listenedSeconds)
         guard queue.next(automatic: automatic) != nil else {
+            if isWave {
+                advanceAfterRefill = true
+                player.pause(); state = .buffering
+                refillWaveIfNeeded(force: true)
+                return
+            }
             if automatic { player.pause(); state = .ended; updateNowPlaying() }
             return
         }
-        prepareCurrent()
+        prepareCurrent(); refillWaveIfNeeded()
     }
     func previous(restartCurrent: Bool = true) {
         if restartCurrent, position > 3 { seek(to: 0); return }
+        reportRadio("skip", song: track, played: listenedSeconds)
         if queue.previous() != nil { prepareCurrent() }
     }
     func swipe(_ intent: TrackSwipe) {
         let resume = wantsToPlay && state != .ended
         switch intent {
-        case .next: guard queue.next() != nil else { return }
+        case .next:
+            next()
+            if !resume { pause() }
+            return
         case .previous:
             guard queue.index > 0 || queue.repeatMode == .all else { return }
             guard queue.previous() != nil else { return }
         }
+        reportRadio("skip", song: track, played: listenedSeconds)
         prepareCurrent()
         if !resume { pause() }
     }
     func toggle() {
+        if isWave, state == .failed, queue.index == queue.tracks.count - 1 {
+            wantsToPlay = true; advanceAfterRefill = true; state = .buffering
+            refillWaveIfNeeded(force: true); return
+        }
         if isPlaying || state == .preparing { pause() }
         else if state == .failed { prepareCurrent(resumeAt: position) }
         else if track != nil {
@@ -108,11 +152,14 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
             Task { @MainActor in self?.updateNowPlaying() }
         }
     }
-    func toggleShuffle() { queue.toggleShuffle() }
+    func toggleShuffle() { guard !isWave else { return }; queue.toggleShuffle() }
     func cycleRepeat() {
+        guard !isWave else { return }
         switch queue.repeatMode { case .off: queue.repeatMode = .all; case .all: queue.repeatMode = .one; case .one: queue.repeatMode = .off }
     }
     func stop() {
+        reportRadio("skip", song: track, played: listenedSeconds)
+        clearRadio()
         preparation?.cancel(); artworkTask?.cancel(); requestID = UUID()
         player.pause(); player.replaceCurrentItem(with: nil)
         track = nil; position = 0; duration = 0; state = .idle; preview = false
@@ -130,6 +177,8 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         requestID = UUID(); let expected = requestID
         track = song; position = resumeAt; duration = song.duration; preview = false; state = .preparing; errorMessage = nil
         wantsToPlay = true
+        if !recovering { reportedStart = false; listenedSeconds = 0 }
+        lastTick = ProcessInfo.processInfo.systemUptime
         if !recovering { recoveryCount = 0 }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         updateNowPlaying(); updateCommandAvailability()
@@ -170,6 +219,89 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
             } catch is CancellationError {} catch {
                 guard expected == requestID else { return }
                 fail(error.localizedDescription)
+            }
+        }
+    }
+
+    func startWave(seeds: [String] = ["user:onyourwave"]) {
+        let played = Array(queue.tracks.suffix(80).map(\.playbackID))
+        stop()
+        isWave = true; waveLoading = true; radioSeeds = seeds
+        let expected = radioGeneration
+        radioTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if expected == radioGeneration { waveLoading = false; radioTask = nil } }
+            do {
+                let batch = try await api.startWave(seeds: seeds, queue: played)
+                try Task.checkCancellation()
+                guard expected == radioGeneration else { return }
+                guard let session = batch.radioSessionId, !batch.tracks.isEmpty else { throw MusicError.unavailable }
+                radioSession = session
+                rememberBatch(batch)
+                queue.replace(batch.tracks)
+                queue.repeatMode = .off
+                reportRadio("radioStarted")
+                prepareCurrent()
+            } catch is CancellationError {} catch {
+                guard expected == radioGeneration else { return }
+                errorMessage = "Моя волна: " + error.localizedDescription
+                state = .failed; isWave = false
+            }
+        }
+    }
+    func waveLike(_ song: Track, liked: Bool) { reportRadio(liked ? "like" : "unlike", song: song) }
+    private func clearRadio() {
+        radioGeneration = UUID(); radioTask?.cancel(); radioTask = nil
+        radioSession = nil; radioBatches = [:]; advanceAfterRefill = false
+        isWave = false; waveLoading = false
+    }
+    private func rememberBatch(_ batch: RadioBatch) {
+        for song in batch.tracks { radioBatches[song.id.value] = batch.batchId }
+    }
+    private func reportRadio(_ type: String, song: Track? = nil, played: Double? = nil) {
+        guard isWave, let session = radioSession else { return }
+        if type != "radioStarted", song == nil { return }
+        let batch = song.flatMap { radioBatches[$0.id.value] } ?? radioBatches.values.first
+        let previous = feedbackTail
+        feedbackTail = Task { [api] in
+            await previous?.value
+            try? await api.waveFeedback(session: session, batch: batch, type: type, track: song?.id.value, played: played)
+        }
+    }
+    private func refillWaveIfNeeded(force: Bool = false) {
+        guard isWave, let session = radioSession, radioTask == nil,
+              force || queue.tracks.count - queue.index <= 3 else { return }
+        let expected = radioGeneration
+        waveLoading = true
+        radioTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if expected == radioGeneration { waveLoading = false; radioTask = nil } }
+            do {
+                let known = Array(queue.tracks.suffix(80).map(\.playbackID))
+                var batch = try await api.waveTracks(session: session, queue: known)
+                try Task.checkCancellation()
+                guard expected == radioGeneration else { return }
+                if batch.unknownSession == true {
+                    batch = try await api.startWave(seeds: radioSeeds, queue: known)
+                    try Task.checkCancellation()
+                    guard expected == radioGeneration, let newSession = batch.radioSessionId else { throw MusicError.unavailable }
+                    radioSession = newSession
+                    rememberBatch(batch); reportRadio("radioStarted")
+                }
+                let count = queue.tracks.count
+                rememberBatch(batch); queue.append(batch.tracks)
+                guard queue.tracks.count > count else { throw MusicError.unavailable }
+                errorMessage = nil
+                if advanceAfterRefill {
+                    advanceAfterRefill = false
+                    let resume = wantsToPlay
+                    if queue.next() != nil { prepareCurrent(); if !resume { pause() } }
+                }
+                updateCommandAvailability()
+            } catch is CancellationError {} catch {
+                guard expected == radioGeneration else { return }
+                errorMessage = "Не удалось продолжить волну: " + error.localizedDescription
+                if advanceAfterRefill { advanceAfterRefill = false; player.pause(); state = .failed }
             }
         }
     }

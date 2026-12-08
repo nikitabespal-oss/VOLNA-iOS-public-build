@@ -12,6 +12,14 @@ import SwiftUI
     @Published var libraryLoading = false
     @Published var hasMoreLikes = false
     @Published var libraryError: String?
+    @Published var recommendations: [RecommendationSection] = []
+    @Published var recommendationsLoading = false
+    @Published var recommendationsError: String?
+    @Published var wavePreferences = WavePreferences.load()
+    @Published var waveCatalog = WaveCatalog()
+    @Published var waveOptionsLoading = false
+    @Published var waveOptionsError: String?
+    private var recommendationRequest = UUID()
     @Published var message: String?
     @Published var loginPresented = false
     @Published var playerPresented = false
@@ -79,6 +87,7 @@ import SwiftUI
         try api.install(tokens)
         // Commit the new session without carrying demonstration or previous-account data.
         likedTracks = []; likedIDs = []; playlists = []; recent = []
+        resetRecommendations()
         likeReferences = []; loadedLikeReferences = 0; hasMoreLikes = false
         loginTask = nil; loginBusy = false
         sessionVersion = UUID(); account = status; loginPresented = false; deviceCode = nil
@@ -133,6 +142,7 @@ import SwiftUI
         do {
             if let user = account?.account.uid.value, !isDemo { try await api.setLike(song, user: user, liked: !wasLiked) }
             guard expected == sessionVersion else { return }
+            playback.waveLike(song, liked: !wasLiked)
             if wasLiked { likedTracks.removeAll { $0.id == song.id } }
             else if !likedTracks.contains(where: { $0.id == song.id }) { likedTracks.insert(song, at: 0) }
         } catch {
@@ -147,6 +157,51 @@ import SwiftUI
         let song = songs[index]
         recent.removeAll { $0.id == song.id }; recent.insert(song, at: 0)
         recent = Array(recent.prefix(30))
+    }
+    func startWave(seeds: [String]? = nil) {
+        if isDemo { play(Demo.tracks); return }
+        guard account != nil else { loginPresented = true; return }
+        playback.startWave(seeds: seeds ?? wavePreferences.seeds)
+    }
+    func applyWavePreferences(_ preferences: WavePreferences) {
+        wavePreferences = preferences; preferences.save(); startWave()
+    }
+    func loadWaveOptions() async {
+        guard !waveOptionsLoading else { return }
+        waveOptionsLoading = true; waveOptionsError = nil
+        let expected = sessionVersion
+        defer { waveOptionsLoading = false }
+        async let settings = api.waveSettings()
+        async let genres = api.waveGenres()
+        do {
+            let payload = try await settings
+            guard expected == sessionVersion else { return }
+            waveCatalog.settings = payload
+        } catch { if expected == sessionVersion { waveOptionsError = error.localizedDescription } }
+        do {
+            let values = try await genres
+            guard expected == sessionVersion else { return }
+            waveCatalog.genres = values
+        } catch { if expected == sessionVersion { waveOptionsError = error.localizedDescription } }
+    }
+    func loadRecommendations() async {
+        guard !isDemo else { return }
+        let expected = sessionVersion
+        let request = UUID(); recommendationRequest = request
+        recommendationsLoading = true; recommendationsError = nil
+        defer { if recommendationRequest == request { recommendationsLoading = false } }
+        do {
+            let sections = try await api.recommendations(user: account?.account.uid.value)
+            try Task.checkCancellation()
+            guard expected == sessionVersion, request == recommendationRequest else { return }
+            recommendations = sections
+        } catch is CancellationError {} catch {
+            if expected == sessionVersion, request == recommendationRequest { recommendationsError = error.localizedDescription }
+        }
+    }
+    private func resetRecommendations() {
+        recommendationRequest = UUID(); recommendations = []
+        recommendationsLoading = false; recommendationsError = nil
     }
     func loadLyrics(for song: Track?) async {
         lyrics = nil; lyricsError = nil
@@ -170,6 +225,7 @@ import SwiftUI
         let wasDemo = isDemo
         cancelLogin(); sessionVersion = UUID(); playback.stop()
         account = nil; likedTracks = []; playlists = []; likedIDs = []; recent = []
+        resetRecommendations()
         likeReferences = []; loadedLikeReferences = 0; hasMoreLikes = false
         lyrics = nil; lyricsError = nil; libraryError = nil; libraryLoading = false
         playerPresented = false; lyricsPresented = false; isDemo = false
@@ -179,6 +235,7 @@ import SwiftUI
     func enterDemo() {
         cancelLogin(); sessionVersion = UUID(); playback.stop(); api.resetMemory()
         account = nil; playlists = []; recent = []; likeReferences = []
+        resetRecommendations()
         loadedLikeReferences = 0; hasMoreLikes = false; libraryLoading = false
         libraryError = nil; lyrics = nil; lyricsError = nil; message = nil
         playerPresented = false; lyricsPresented = false

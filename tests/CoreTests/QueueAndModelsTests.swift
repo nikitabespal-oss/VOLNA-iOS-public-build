@@ -27,6 +27,14 @@ final class QueueAndModelsTests: XCTestCase {
         XCTAssertEqual(queue.tracks.map(\.id.value), ["1", "2", "3"])
         XCTAssertEqual(queue.index, 1)
     }
+    func testRadioRefillPreservesCurrentTrackAndFiltersDuplicates() {
+        var queue = PlaybackQueue()
+        queue.replace(Array(songs.prefix(2)), startingAt: 1)
+        queue.append([songs[1], songs[2], songs[2]])
+        XCTAssertEqual(queue.current?.id.value, "2")
+        XCTAssertEqual(queue.tracks.map(\.id.value), ["1", "2", "3"])
+        XCTAssertEqual(queue.next()?.id.value, "3")
+    }
     func testIDsAcceptLargeIntegersAndStringsWithoutRounding() throws {
         let decoder = JSONDecoder()
         XCTAssertEqual(try decoder.decode(MusicID.self, from: Data("9007199254740993".utf8)).value, "9007199254740993")

@@ -12,6 +12,7 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Color(red: 0.025, green: 0.025, blue: 0.03).ignoresSafeArea()
+            VStack(spacing: 0) {
             NavigationStack {
                 Group {
                     switch tab {
@@ -26,8 +27,7 @@ struct RootView: View {
                 .musicDestinations()
             }
             .id(tab)
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             if !keyboardVisible {
                 VStack(spacing: 10) {
                     if let song = playback.track { miniPlayer(song) }
@@ -46,7 +46,8 @@ struct RootView: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
-                .padding(.horizontal, 18).padding(.bottom, 6)
+                .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 6)
+            }
             }
         }
         .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: playback.track != nil)

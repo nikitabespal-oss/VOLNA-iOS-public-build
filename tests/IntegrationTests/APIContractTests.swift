@@ -23,6 +23,18 @@ final class StubURLProtocol: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
+    static func body(of request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open(); defer { stream.close() }
+        var result = Data(), buffer = [UInt8](repeating: 0, count: 2048)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            result.append(contentsOf: buffer.prefix(count))
+        }
+        return result
+    }
 }
 
 @MainActor final class APIContractTests: XCTestCase {
@@ -85,5 +97,66 @@ final class StubURLProtocol: URLProtocol {
         let api = api(json: #"{"result":[{"codec":"mp3","preview":false,"downloadInfoUrl":"https://unrelated.example/audio","direct":true}]}"#)
         do { _ = try await api.stream(for: Track(id: "1", title: "Тест", artist: "Тест")); XCTFail("Expected rejection") }
         catch MusicError.invalidResponse {} catch { XCTFail("Wrong error: \(error)") }
+    }
+    func testWaveUsesJSONSeedsAndDoesNotCheckPlus() async throws {
+        let api = api(json: "{}", credentials: AuthTokens(accessToken: "fixture-token", refreshToken: nil, expiresAt: nil))
+        StubURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/rotor/session/new")
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "OAuth fixture-token")
+            let body = try? JSONSerialization.jsonObject(with: StubURLProtocol.body(of: request)) as? [String: Any]
+            XCTAssertEqual(body?["seeds"] as? [String], ["user:onyourwave", "settingDiversity:discover"])
+            XCTAssertEqual(body?["queue"] as? [String], [])
+            return (200, Data(#"{"result":{"radioSessionId":"session-1","batchId":"batch-1","sequence":[{"track":{"id":"101","title":"Рекомендация"}}]}}"#.utf8))
+        }
+        let batch = try await api.startWave(seeds: ["user:onyourwave", "settingDiversity:discover"])
+        XCTAssertEqual(batch.radioSessionId, "session-1")
+        XCTAssertEqual(batch.tracks.map(\.id.value), ["101"])
+    }
+    func testWaveRefillAndFeedbackContracts() async throws {
+        let api = api(json: "{}")
+        StubURLProtocol.handler = { request in
+            let body = try? JSONSerialization.jsonObject(with: StubURLProtocol.body(of: request)) as? [String: Any]
+            if request.url?.path.hasSuffix("/tracks") == true {
+                XCTAssertEqual(body?["queue"] as? [String], ["101:11"])
+                return (200, Data(#"{"result":{"batchId":"batch-2","sequence":[],"unknownSession":true}}"#.utf8))
+            }
+            XCTAssertEqual(request.url?.path, "/rotor/session/session-1/feedback")
+            XCTAssertEqual(body?["batchId"] as? String, "batch-1")
+            let event = body?["event"] as? [String: Any]
+            XCTAssertEqual(event?["type"] as? String, "skip")
+            XCTAssertEqual(event?["trackId"] as? String, "101")
+            XCTAssertEqual(event?["totalPlayedSeconds"] as? Double, 12.5)
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            XCTAssertNotNil(formatter.date(from: event?["timestamp"] as? String ?? ""))
+            return (200, Data(#"{"result":{}}"#.utf8))
+        }
+        let batch = try await api.waveTracks(session: "session-1", queue: ["101:11"])
+        XCTAssertEqual(batch.unknownSession, true)
+        try await api.waveFeedback(session: "session-1", batch: "batch-1", type: "skip", track: "101", played: 12.5)
+    }
+    func testRecommendationsDecodePersonalPlaylistsAndIgnoreUnknownEntities() async throws {
+        let api = api(json: #"{"result":{"blocks":[{"id":"personal","title":"Для тебя","entities":[{"type":"personal-playlist","data":{"playlist":{"kind":1,"title":"Плейлист дня","owner":{"uid":7}}}},{"type":"unknown","data":{}},{"type":"album","data":{"id":"3","title":"Новый релиз"}}]}]}}"#)
+        let sections = try await api.recommendations(user: "7")
+        XCTAssertEqual(sections.count, 1)
+        XCTAssertEqual(sections[0].playlists.first?.title, "Плейлист дня")
+        XCTAssertEqual(sections[0].albums.first?.id.value, "3")
+    }
+    func testModernRawStreamWorksWithoutPlusStatusAndKeepsClientSignatureHeader() async throws {
+        let api = api(json: "{}", credentials: AuthTokens(accessToken: "fixture-token", refreshToken: nil, expiresAt: nil))
+        StubURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/get-file-info")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Yandex-Music-Client"), "YandexMusicDesktopAppWindows/5.95.0")
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            XCTAssertEqual(query.first { $0.name == "transports" }?.value, "raw")
+            XCTAssertEqual(query.first { $0.name == "quality" }?.value, "nq")
+            XCTAssertFalse(query.first { $0.name == "sign" }?.value?.isEmpty ?? true)
+            return (200, Data(#"{"result":{"downloadInfo":{"trackId":"101","codec":"mp3","bitrate":192,"transport":"raw","url":"https://fixture.yandex.net/full.mp3"}}}"#.utf8))
+        }
+        let stream = try await api.stream(for: Track(id: "101", title: "Тест", artist: "Тест"))
+        XCTAssertFalse(stream.preview)
+        XCTAssertEqual(stream.url.path, "/full.mp3")
     }
 }

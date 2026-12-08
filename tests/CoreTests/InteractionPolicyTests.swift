@@ -32,4 +32,18 @@ final class InteractionPolicyTests: XCTestCase {
         policy.reset()
         XCTAssertFalse(policy.hidden)
     }
+    func testShakeRequiresTwoPeaksAndIgnoresCooldownAndOrdinaryMovement() {
+        var detector = ShakeDetector()
+        XCTAssertFalse(detector.sample(magnitude: 1.1, time: 0))
+        XCTAssertFalse(detector.sample(magnitude: 2.8, time: 0.1))
+        XCTAssertFalse(detector.sample(magnitude: 3.1, time: 0.2), "One sustained peak is not a shake")
+        XCTAssertFalse(detector.sample(magnitude: 1.0, time: 0.3))
+        XCTAssertTrue(detector.sample(magnitude: 2.7, time: 0.5))
+        XCTAssertFalse(detector.sample(magnitude: 1.0, time: 0.6))
+        XCTAssertFalse(detector.sample(magnitude: 3.0, time: 0.8), "Do not refresh repeatedly during the same movement")
+        XCTAssertFalse(detector.sample(magnitude: 1.0, time: 4.0))
+        XCTAssertFalse(detector.sample(magnitude: 3.0, time: 4.1))
+        XCTAssertFalse(detector.sample(magnitude: 1.0, time: 4.2))
+        XCTAssertTrue(detector.sample(magnitude: 3.0, time: 4.4))
+    }
 }

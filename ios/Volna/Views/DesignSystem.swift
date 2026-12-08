@@ -153,26 +153,40 @@ func timeLabel(_ time: Double) -> String {
 
 struct DotWave: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var active = false
+    var burst = 0
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduceMotion)) { timeline in
+        TimelineView(.animation(minimumInterval: active ? 1.0 / 60 : 1.0 / 30, paused: reduceMotion)) { timeline in
             Canvas { context, size in
-                let phase = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate * 0.3
-                for row in 0..<35 {
-                    for column in 0..<49 {
-                        let u = Double(column) / 48 * 2 - 1, v = Double(row) / 34 * 2 - 1
-                        let a = pow((u + 0.43 + sin(phase) * 0.035) / 0.47, 2) + pow((v - 0.1) / 0.52, 2)
-                        let b = pow((u - 0.42) / 0.40, 2) + pow((v + 0.48 + cos(phase) * 0.025) / 0.49, 2)
-                        let c = pow((u - 0.18) / 0.47, 2) + pow((v - 0.48) / 0.50, 2)
+                let phase = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate * 0.65
+                let breath = 1 + sin(phase * 1.6) * (active ? 0.065 : 0.025)
+                for row in 0..<43 {
+                    for column in 0..<57 {
+                        let x = Double(column) / 56 * 2 - 1
+                        let y = Double(row) / 42 * 2 - 1
+                        let u = (x + sin(y * 3.2 + phase) * 0.075) / breath
+                        let v = (y + cos(x * 3.0 - phase * 0.8) * 0.065) / breath
+                        let a = pow((u + 0.40 + sin(phase) * 0.12) / 0.47, 2) + pow((v - 0.08) / 0.52, 2)
+                        let b = pow((u - 0.34 + cos(phase * 0.8) * 0.09) / 0.40, 2) + pow((v + 0.43 + cos(phase) * 0.10) / 0.49, 2)
+                        let c = pow((u - 0.15) / 0.47, 2) + pow((v - 0.39 + sin(phase * 0.9) * 0.08) / 0.50, 2)
                         let field = exp(-a * 1.6) + exp(-b * 1.6) + exp(-c * 1.6)
                         let intensity = min(1, max(0, (field - 0.18) * 1.3))
                         guard intensity > 0.01 else { continue }
-                        let diameter = 1.0 + intensity * 2.8
-                        let rect = CGRect(x: Double(column) / 48 * size.width, y: Double(row) / 34 * size.height, width: diameter, height: diameter)
+                        let depth = sin(u * 3 + v * 2 + phase) * 0.5 + 0.5
+                        let diameter = 0.7 + intensity * (2.7 + depth * 1.0)
+                        let pointX = (x + 1) / 2 * (size.width - 12) + 6
+                        let pointY = (y + 1) / 2 * (size.height - 12) + 6
+                        let rect = CGRect(x: pointX - diameter / 2, y: pointY - diameter / 2, width: diameter, height: diameter)
                         context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(intensity)))
                     }
                 }
             }
-        }.accessibilityHidden(true)
+        }
+        .phaseAnimator([false, true], trigger: burst) { content, expanded in
+            content.scaleEffect(reduceMotion ? 1 : expanded ? 1.07 : 1)
+                .rotationEffect(.degrees(reduceMotion ? 0 : expanded ? 4 : 0))
+        } animation: { _ in .spring(response: 0.38, dampingFraction: 0.6) }
+        .accessibilityHidden(true)
     }
 }
 
