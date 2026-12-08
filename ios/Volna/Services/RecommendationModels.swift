@@ -7,7 +7,7 @@ struct RadioBatch: Decodable {
     let unknownSession: Bool?
     let terminated: Bool?
     struct Item: Decodable { let track: Track? }
-    var tracks: [Track] { (sequence ?? []).compactMap(\.track).filter { $0.available != false } }
+    var tracks: [Track] { (sequence ?? []).compactMap(\.track) }
 }
 
 struct RecommendationSection: Identifiable {

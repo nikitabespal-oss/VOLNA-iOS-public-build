@@ -64,7 +64,7 @@ struct HomeScreen: View {
                                     }.buttonStyle(.plain)
                                 }
                             }
-                        }
+                        }.fullWidthCarousel()
                     }
                 }
                 if model.libraryLoading { ProgressView().frame(maxWidth: .infinity) }
@@ -99,17 +99,16 @@ struct HomeScreen: View {
                         .onTapGesture { remixWave() }
                     HStack(alignment: .center, spacing: 16) {
                         VStack(alignment: .leading, spacing: 7) {
-                            Text("Моя волна").font(.system(size: 37, weight: .heavy, design: .rounded)).tracking(-1.1)
+                            Text("Моя волна").font(.system(size: 37, weight: .heavy, design: preferences.settings.font.design)).tracking(-1.1)
                             Text("Музыка под тебя").font(.title3).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
                         Button {
-                            if playback.isWave { playback.toggle() }
-                            else { model.startWave() }
+                            model.activateWave()
                         } label: {
                             Group {
-                                if playback.waveLoading, playback.track == nil { ProgressView().tint(.black) }
-                                else { Image(systemName: playback.isWave && playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 26)) }
+                                if (playback.waveLoading && playback.track == nil) || (waveControlActive && playback.busy) { ProgressView().tint(.black) }
+                                else { Image(systemName: waveControlActive && playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 26)) }
                             }.foregroundStyle(.black).frame(width: 72, height: 72).background(.white, in: Circle())
                         }.accessibilityLabel("Моя волна").accessibilityIdentifier("start-my-wave")
                             .disabled(playback.waveLoading && playback.track == nil)
@@ -135,6 +134,7 @@ struct HomeScreen: View {
         if preferences.settings.haptics { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
         waveBurst += 1; model.startWave()
     }
+    private var waveControlActive: Bool { playback.isWave || (model.isDemo && playback.track != nil) }
     private func updateMotion() {
         if shakeEnabled, scenePhase == .active, !waveSettingsPresented, !model.playerPresented, !model.loginPresented { shake.start() }
         else { shake.stop() }
@@ -157,7 +157,7 @@ private struct RecommendationShelf: View {
                     HStack(alignment: .top, spacing: 15) {
                         ForEach(section.albums) { album in AlbumTile(album: album).frame(width: 155) }
                     }
-                }
+                }.fullWidthCarousel()
             }
             if !section.playlists.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -171,7 +171,7 @@ private struct RecommendationShelf: View {
                             }.buttonStyle(.plain)
                         }
                     }
-                }
+                }.fullWidthCarousel()
             }
         }
     }
@@ -216,7 +216,7 @@ struct SearchScreen: View {
                             }.buttonStyle(.plain)
                         }
                     }
-                }
+                }.fullWidthCarousel()
                 if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     HStack {
                         Text("Недавнее").foregroundStyle(.secondary)
@@ -245,7 +245,7 @@ struct SearchScreen: View {
                                     }.buttonStyle(.plain)
                                 }
                             }
-                        }
+                        }.fullWidthCarousel()
                     }
                     if !result.tracks.isEmpty {
                         Text("Треки").font(.title2.bold())

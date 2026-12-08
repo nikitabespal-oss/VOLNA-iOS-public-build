@@ -208,6 +208,15 @@ import Combine
         guard account != nil else { loginPresented = true; return }
         playback.startWave(seeds: seeds ?? wavePreferences.seeds)
     }
+    func activateWave() {
+        if isDemo {
+            if playback.busy { return }
+            if playback.track != nil { playback.toggle() } else { play(Demo.tracks) }
+            return
+        }
+        guard account != nil else { loginPresented = true; return }
+        playback.activateWave(seeds: wavePreferences.seeds)
+    }
     func applyWavePreferences(_ preferences: WavePreferences) {
         wavePreferences = preferences; preferences.save()
         if account != nil || isDemo { startWave() }

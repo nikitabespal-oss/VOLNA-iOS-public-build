@@ -69,6 +69,7 @@ struct RootView: View {
             let args = ProcessInfo.processInfo.arguments
             if let index = args.firstIndex(of: "--screen"), args.indices.contains(index + 1) {
                 switch args[index + 1] {
+                case "settings": settingsPresented = true
                 case "search": tab = 1
                 case "library": tab = 2
                 default: break
@@ -112,14 +113,13 @@ struct RootView: View {
                 Group { if playback.busy { ProgressView() } else { Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 21)) } }
                     .frame(width: 42, height: 44)
             }.buttonStyle(.plain).accessibilityLabel(playback.isPlaying ? "Пауза" : "Воспроизвести").accessibilityIdentifier("mini-player-play")
-        }.padding(10).glassSurface(radius: 34)
-            .overlay(alignment: .bottom) {
+        }.padding(10)
+            .background {
                 if preferences.settings.miniProgress {
-                    GeometryReader { geometry in
-                        Capsule().fill(preferences.accent.opacity(0.7)).frame(width: geometry.size.width * min(1, max(0, playback.position / max(1, playback.duration))), height: 2)
-                    }.frame(height: 2).padding(.horizontal, 22).padding(.bottom, 3).allowsHitTesting(false)
+                    MiniPlayerProgress(progress: min(1, max(0, playback.position / max(1, playback.duration))))
                 }
             }
+            .glassSurface(radius: 34)
             .highPriorityGesture(DragGesture(minimumDistance: 18).onEnded { value in
                 switch TrackSwipe.intent(horizontal: Double(value.translation.width), vertical: Double(value.translation.height)) {
                 case .next: playback.swipe(.next)
@@ -127,11 +127,28 @@ struct RootView: View {
                 case nil: break
                 }
             })
-            .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: song.id)
+            .animation(reduceMotion || preferences.settings.reduceAnimations ? nil : .smooth(duration: 0.22), value: song.id)
     }
     @ViewBuilder private func artworkSource(_ song: Track) -> some View {
         if #available(iOS 18.0, *) {
             ArtworkView(url: song.artworkURL, seed: song.id.value, radius: preferences.settings.miniShape.radius).matchedTransitionSource(id: "player-cover", in: transition)
         } else { ArtworkView(url: song.artworkURL, seed: song.id.value, radius: preferences.settings.miniShape.radius) }
+    }
+}
+
+private struct MiniPlayerProgress: View {
+    @EnvironmentObject private var preferences: AppPreferences
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let progress: Double
+    var body: some View {
+        GeometryReader { geometry in
+            Rectangle()
+                .fill(LinearGradient(colors: [preferences.accent.opacity(0.24), preferences.accent.opacity(0.08)], startPoint: .leading, endPoint: .trailing))
+                .frame(width: geometry.size.width * progress, height: geometry.size.height)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .animation(reduceMotion || preferences.settings.reduceAnimations ? nil : .linear(duration: 0.12), value: progress)
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }

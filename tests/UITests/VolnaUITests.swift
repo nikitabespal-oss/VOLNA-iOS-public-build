@@ -102,4 +102,16 @@ final class VolnaUITests: XCTestCase {
         XCTAssertTrue(choice.waitForExistence(timeout: 5)); choice.tap()
         XCTAssertTrue(app.staticTexts["artist-name-demo-orbit"].waitForExistence(timeout: 10))
     }
+    func testHomeCarouselsFillTheScreenWidth() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--demo", "--mini", "--reset-settings"]
+        app.launch()
+        let scroll = app.scrollViews["music-scroll"].firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 10)); scroll.swipeUp()
+        let carousel = app.scrollViews["music-carousel"].firstMatch
+        XCTAssertTrue(carousel.waitForExistence(timeout: 5))
+        let screen = app.windows.firstMatch.frame
+        XCTAssertEqual(carousel.frame.minX, screen.minX, accuracy: 1)
+        XCTAssertEqual(carousel.frame.maxX, screen.maxX, accuracy: 1)
+    }
 }

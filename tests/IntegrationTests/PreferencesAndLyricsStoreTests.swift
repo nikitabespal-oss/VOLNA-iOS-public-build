@@ -124,4 +124,73 @@ private final class CancelledRequestProtocol: URLProtocol {
         XCTAssertFalse(model.playerPresented)
         model.signOut()
     }
+
+    func testRepeatedWaveStartDuringPreparationDoesNotPauseAndEmptyBatchIsRefilled() async throws {
+        let counter = RequestCounter()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubURLProtocol.self]
+        StubURLProtocol.handler = { request in
+            switch request.url?.path {
+            case "/rotor/session/new":
+                counter.increment("new")
+                Thread.sleep(forTimeInterval: 0.05)
+                return (200, Data(#"{"result":{"radioSessionId":"session-1","batchId":"b1","sequence":[]}}"#.utf8))
+            case "/rotor/session/session-1/tracks":
+                counter.increment("more")
+                return (200, Data(#"{"result":{"batchId":"b2","sequence":[{"track":{"id":"101","title":"Первый трек","available":false}}]}}"#.utf8))
+            default: return (200, Data(#"{"result":{}}"#.utf8))
+            }
+        }
+        defer { StubURLProtocol.handler = nil }
+        let api = YandexAPI(session: URLSession(configuration: configuration))
+        let playback = PlaybackService(api: api, streamProvider: { _ in
+            try await Task.sleep(nanoseconds: 5_000_000_000)
+            throw MusicError.unavailable
+        })
+        playback.activateWave(seeds: ["user:onyourwave"])
+        playback.activateWave(seeds: ["user:onyourwave"])
+        for _ in 0..<100 {
+            if playback.state == .preparing { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(playback.track?.id.value, "101")
+        XCTAssertEqual(counter.count("new"), 1)
+        XCTAssertEqual(counter.count("more"), 1)
+        playback.activateWave(seeds: ["user:onyourwave"])
+        XCTAssertEqual(playback.state, .preparing)
+        XCTAssertTrue(playback.isPlaybackRequested)
+        playback.stop(); api.resetMemory()
+        try await Task.sleep(nanoseconds: 100_000_000)
+    }
+
+    func testWaveSkipsAnUnavailableFirstStreamInsteadOfStopping() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StubURLProtocol.self]
+        StubURLProtocol.handler = { request in
+            if request.url?.path == "/rotor/session/new" {
+                return (200, Data(#"{"result":{"radioSessionId":"session-1","batchId":"b1","sequence":[{"track":{"id":"101","title":"Недоступный"}},{"track":{"id":"102","title":"Доступный"}}]}}"#.utf8))
+            }
+            if request.url?.path.hasSuffix("/tracks") == true {
+                return (200, Data(#"{"result":{"batchId":"b2","sequence":[{"track":{"id":"103","title":"Ещё трек"}}]}}"#.utf8))
+            }
+            return (200, Data(#"{"result":{}}"#.utf8))
+        }
+        defer { StubURLProtocol.handler = nil }
+        let api = YandexAPI(session: URLSession(configuration: configuration))
+        let playback = PlaybackService(api: api, streamProvider: { song in
+            if song.id.value == "101" { throw MusicError.unavailable }
+            try await Task.sleep(nanoseconds: 5_000_000_000)
+            throw MusicError.unavailable
+        })
+        playback.startWave()
+        for _ in 0..<100 {
+            if playback.track?.id.value == "102" { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(playback.track?.id.value, "102")
+        XCTAssertTrue(playback.isPlaybackRequested)
+        XCTAssertEqual(playback.state, .preparing)
+        playback.stop(); api.resetMemory()
+        try await Task.sleep(nanoseconds: 100_000_000)
+    }
 }

@@ -1,9 +1,16 @@
 import SwiftUI
 import AVKit
 
+enum MusicLayout { static let pageInset: CGFloat = 16 }
+
 extension View {
     func glassSurface(radius: CGFloat = 30) -> some View { modifier(GlassSurface(radius: radius)) }
-    func pagePadding() -> some View { padding(.horizontal, 22) }
+    func pagePadding() -> some View { padding(.horizontal, MusicLayout.pageInset) }
+    func fullWidthCarousel() -> some View {
+        contentMargins(.horizontal, MusicLayout.pageInset, for: .scrollContent)
+            .accessibilityIdentifier("music-carousel")
+            .padding(.horizontal, -MusicLayout.pageInset)
+    }
     func musicDestinations() -> some View {
         navigationDestination(for: MusicRoute.self) { route in
             switch route {

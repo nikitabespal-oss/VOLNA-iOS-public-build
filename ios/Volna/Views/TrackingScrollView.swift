@@ -63,8 +63,9 @@ struct TrackingScrollView<Content: View>: View {
                     Color.clear.preference(key: VerticalOffsetKey.self, value: geometry.frame(in: .named(identity)).minY)
                 }.frame(height: 0)
                 content
-            }
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(maxWidth: .infinity)
         .coordinateSpace(name: identity)
         .background(preferences.background)
         .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { value in

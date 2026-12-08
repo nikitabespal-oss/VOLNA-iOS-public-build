@@ -51,8 +51,8 @@ jobs:
           mkdir -p output/Payload
           cp -R "$APP" output/Payload/
           cd output
-          zip -qry VOLNA-0.4.0-unsigned.ipa Payload
-          shasum -a 256 VOLNA-0.4.0-unsigned.ipa > VOLNA-SHA256.txt
+          zip -qry VOLNA-0.4.1-unsigned.ipa Payload
+          shasum -a 256 VOLNA-0.4.1-unsigned.ipa > VOLNA-SHA256.txt
       - uses: actions/upload-artifact@v4
         if: steps.package.outcome == 'success'
         with:
@@ -70,7 +70,7 @@ jobs:
         run: |
           xcodebuild -project Volna.xcodeproj -scheme Volna -configuration Release -destination "id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath sim-build CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES build-for-testing > simulator-build.log 2>&1 || { tail -160 simulator-build.log; exit 1; }
       - name: Test native app on iPhone simulator
-        timeout-minutes: 12
+        timeout-minutes: 18
         working-directory: ios
         run: |
           xcrun simctl boot "$SIMULATOR_ID" || true
@@ -83,8 +83,8 @@ jobs:
           mkdir -p output
           xcrun simctl status_bar "$SIMULATOR_ID" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState charged --batteryLevel 100
           xcrun simctl ui "$SIMULATOR_ID" appearance dark
-          for SCREEN in home search library player lyrics; do
-            xcrun simctl launch --terminate-running-process "$SIMULATOR_ID" com.bespal.volna --demo --mini --screen "$SCREEN"
+          for SCREEN in home search library player lyrics settings; do
+            xcrun simctl launch --terminate-running-process "$SIMULATOR_ID" com.bespal.volna --demo --mini --preview-progress --screen "$SCREEN"
             sleep 3
             xcrun simctl io "$SIMULATOR_ID" screenshot "output/VOLNA-$SCREEN.png"
           done

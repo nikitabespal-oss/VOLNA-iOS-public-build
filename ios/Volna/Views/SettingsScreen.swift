@@ -117,7 +117,7 @@ private struct MiniPlayerSettingsScreen: View {
         SettingsPage(title: "Мини-плеер и навигация") {
             Section("Мини-плеер") {
                 Picker("Обложка", selection: $preferences.settings.miniShape) { ForEach(CoverShape.allCases, id: \.self) { Text($0.title).tag($0) } }
-                Toggle("Полоска прогресса", isOn: $preferences.settings.miniProgress)
+                Toggle("Прогресс на фоне", isOn: $preferences.settings.miniProgress)
             }
             Section("Навигация") {
                 Toggle("Скрывать при прокрутке", isOn: $preferences.settings.hideNavigationOnScroll)

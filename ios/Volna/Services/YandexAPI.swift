@@ -74,6 +74,7 @@ struct ArtistPage: Decodable {
         self.storage = storage ?? KeychainTokenStorage()
     }
     var signedIn: Bool { tokens != nil }
+    var sessionIdentity: UUID { generation }
     func restore() throws { tokens = try storage.read() }
     func install(_ tokens: AuthTokens) throws {
         try storage.save(tokens)

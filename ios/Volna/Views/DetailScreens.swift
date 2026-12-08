@@ -133,7 +133,7 @@ struct ArtistScreen: View {
                         ArtworkView(url: page.artist.artworkURL, seed: id, radius: 0).frame(height: 380)
                         LinearGradient(colors: [.clear, .black.opacity(0.25), Color(red: 0.025, green: 0.025, blue: 0.03)], startPoint: .top, endPoint: .bottom)
                         Text(page.artist.name).font(.system(size: 36, weight: .heavy)).padding(22).accessibilityIdentifier("artist-name-" + id)
-                    }.padding(.horizontal, -22)
+                    }.padding(.horizontal, -MusicLayout.pageInset)
                     HStack(spacing: 12) {
                         Button { model.play(page.popularTracks ?? []) } label: {
                             Label("Слушать", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).padding(17).foregroundStyle(.black).background(.white, in: Capsule())
@@ -164,7 +164,7 @@ struct ArtistScreen: View {
                                     }.buttonStyle(.plain)
                                 }
                             }
-                        }
+                        }.fullWidthCarousel()
                     }
                     if let description = page.artist.description?.text, !description.isEmpty {
                         Text("Об исполнителе").font(.title2.bold())
@@ -180,7 +180,7 @@ struct ArtistScreen: View {
             Text(title).font(.title2.bold())
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 15) { ForEach(albums) { album in AlbumTile(album: album).frame(width: 165) } }
-            }
+            }.fullWidthCarousel()
         }
     }
     private func load() async {

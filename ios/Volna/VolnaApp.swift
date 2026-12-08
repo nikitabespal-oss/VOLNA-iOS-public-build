@@ -30,6 +30,10 @@ import SwiftUI
                             }
                         } else if args.contains("--mini") {
                             model.play(Demo.tracks); model.playback.pause()
+                            if args.contains("--preview-progress") {
+                                try? await Task.sleep(nanoseconds: 300_000_000)
+                                model.playback.seek(to: 8)
+                            }
                         }
                     } else { await model.restore() }
                 }
