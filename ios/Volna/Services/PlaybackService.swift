@@ -17,6 +17,9 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     @Published var errorMessage: String?
     private let player = AVPlayer()
     private let api: YandexAPI
+    private let preferences: AppPreferences
+    @Published private(set) var sleepDeadline: Date?
+    private var sleepTask: Task<Void, Never>?
     private var preparation: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
     private var tick: Any?
@@ -43,8 +46,9 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     var isPlaying: Bool { state == .playing || state == .buffering }
     var busy: Bool { state == .preparing || state == .buffering }
 
-    init(api: YandexAPI) {
+    init(api: YandexAPI, preferences: AppPreferences? = nil) {
         self.api = api
+        self.preferences = preferences ?? AppPreferences()
         player.automaticallyWaitsToMinimizeStalling = true
         tick = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main) { [weak self] time in
             Task { @MainActor in
@@ -95,6 +99,9 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     func next(automatic: Bool = false) {
         guard !advanceAfterRefill else { return }
         reportRadio(automatic ? "trackFinished" : "skip", song: track, played: listenedSeconds)
+        if automatic, !preferences.settings.autoAdvance, queue.repeatMode != .one {
+            player.pause(); wantsToPlay = false; state = .ended; updateNowPlaying(); return
+        }
         guard queue.next(automatic: automatic) != nil else {
             if isWave {
                 advanceAfterRefill = true
@@ -158,7 +165,8 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         guard !isWave else { return }
         switch queue.repeatMode { case .off: queue.repeatMode = .all; case .all: queue.repeatMode = .one; case .one: queue.repeatMode = .off }
     }
-    func stop() {
+    func stop(clearSleepTimer: Bool = true) {
+        if clearSleepTimer { setSleepTimer(minutes: nil) }
         reportRadio("skip", song: track, played: listenedSeconds)
         clearRadio()
         preparation?.cancel(); artworkTask?.cancel(); requestID = UUID()
@@ -242,7 +250,7 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
 
     func startWave(seeds: [String] = ["user:onyourwave"]) {
         let played = Array(queue.tracks.suffix(80).map(\.playbackID))
-        stop()
+        stop(clearSleepTimer: false)
         isWave = true; waveLoading = true; radioSeeds = seeds
         let expected = radioGeneration
         radioTask = Task { [weak self] in
@@ -267,6 +275,16 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         }
     }
     func waveLike(_ song: Track, liked: Bool) { reportRadio(liked ? "like" : "unlike", song: song) }
+    func setSleepTimer(minutes: Int?) {
+        sleepTask?.cancel(); sleepTask = nil; sleepDeadline = nil
+        guard let minutes, minutes > 0 else { return }
+        sleepDeadline = Date().addingTimeInterval(Double(minutes) * 60)
+        sleepTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: UInt64(minutes) * 60 * 1_000_000_000) } catch { return }
+            guard let self else { return }
+            self.pause(); self.sleepDeadline = nil; self.sleepTask = nil
+        }
+    }
     private func clearRadio() {
         radioGeneration = UUID(); radioTask?.cancel(); radioTask = nil
         radioSession = nil; radioBatches = [:]; advanceAfterRefill = false

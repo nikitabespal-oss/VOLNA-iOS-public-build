@@ -30,6 +30,7 @@ private struct VerticalOffsetKey: PreferenceKey {
 private struct DockScrollMetrics: Equatable { let offset: CGFloat; let height: CGFloat }
 
 struct TrackingScrollView<Content: View>: View {
+    @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var dock: BottomDockState
     @State private var identity = UUID()
     @State private var offset: CGFloat = 0
@@ -41,21 +42,17 @@ struct TrackingScrollView<Content: View>: View {
     var body: some View {
         trackedScroll
         .accessibilityIdentifier("music-scroll")
-        .onAppear { dock.appear(identity, detail: isDetail); dock.rebase(to: offset) }
+        .onAppear { dock.appear(identity, detail: isDetail) }
         .onDisappear { dock.disappear(identity) }
     }
     @ViewBuilder private var trackedScroll: some View {
         if #available(iOS 18.0, *) {
-            scrollContent.onScrollGeometryChange(for: DockScrollMetrics.self) { geometry in
-                DockScrollMetrics(offset: max(0, geometry.contentOffset.y + geometry.contentInsets.top), height: geometry.containerSize.height)
-            } action: { old, value in
-                offset = value.offset
-                if abs(old.height - value.height) > 1 { dock.rebase(to: value.offset) }
-                else { dock.scroll(to: value.offset) }
-            }
+            scrollContent.onScrollGeometryChange(for: CGFloat.self) { geometry in
+                max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+            } action: { _, value in offset = value }
         } else {
             scrollContent.onPreferenceChange(VerticalOffsetKey.self) { value in
-                Task { @MainActor in offset = max(0, -value); dock.scroll(to: offset) }
+                Task { @MainActor in offset = max(0, -value) }
             }
         }
     }
@@ -69,8 +66,10 @@ struct TrackingScrollView<Content: View>: View {
             }
         }
         .coordinateSpace(name: identity)
-        .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { value in
-            if value.translation.height > 12, value.translation.height > abs(value.translation.width) { dock.showNavigation() }
-        })
+        .background(preferences.background)
+        .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { value in
+            guard abs(value.translation.height) > abs(value.translation.width) else { return }
+            dock.drag(value.translation.height, offset: offset)
+        }.onEnded { _ in dock.endDrag() })
     }
 }

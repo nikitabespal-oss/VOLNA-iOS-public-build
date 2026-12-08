@@ -4,6 +4,7 @@ final class VolnaUITests: XCTestCase {
     func testDemoNavigatesToPlayerAndKaraoke() {
         let app = XCUIApplication()
         app.launchArguments = ["--demo"]
+        app.launchArguments.append("--reset-settings")
         app.launch()
         let track = app.buttons["track-row-demo-1"].firstMatch
         XCTAssertTrue(track.waitForExistence(timeout: 10))
@@ -28,6 +29,7 @@ final class VolnaUITests: XCTestCase {
     func testSearchAcceptsRussianQueryInDemo() {
         let app = XCUIApplication()
         app.launchArguments = ["--demo", "--screen", "search"]
+        app.launchArguments.append("--reset-settings")
         app.launch()
         let field = app.textFields["search-field"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -37,6 +39,7 @@ final class VolnaUITests: XCTestCase {
     func testBottomNavigationHidesOnScrollAndMiniPlayerRemains() {
         let app = XCUIApplication()
         app.launchArguments = ["--demo", "--mini"]
+        app.launchArguments.append("--reset-settings")
         app.launch()
         let navigation = app.descendants(matching: .any)["bottom-navigation"].firstMatch
         XCTAssertTrue(navigation.waitForExistence(timeout: 10))
@@ -54,6 +57,7 @@ final class VolnaUITests: XCTestCase {
     func testMiniPlayerSwipesDoNotOpenPlayerAndKeepPauseState() {
         let app = XCUIApplication()
         app.launchArguments = ["--demo", "--mini"]
+        app.launchArguments.append("--reset-settings")
         app.launch()
         let mini = app.buttons["mini-player-open"]
         XCTAssertTrue(mini.waitForExistence(timeout: 10))
@@ -63,5 +67,39 @@ final class VolnaUITests: XCTestCase {
         XCTAssertEqual(app.buttons["mini-player-play"].label, "Воспроизвести")
         mini.swipeRight()
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Лунный свет"), object: mini)], timeout: 5), .completed)
+    }
+    func testSettingsActuallyChangeAndRestoreGlass() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--demo", "--mini"]
+        app.launchArguments.append("--reset-settings")
+        app.launch()
+        let settings = app.buttons["open-settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10)); settings.tap()
+        app.buttons["Тема, цвет и шрифт"].tap()
+        let glass = app.switches["glass-toggle"]
+        XCTAssertTrue(glass.waitForExistence(timeout: 5))
+        let original = glass.value as? String
+        glass.tap()
+        XCTAssertNotEqual(glass.value as? String, original)
+        app.navigationBars["Оформление"].buttons.element(boundBy: 0).tap()
+        app.buttons["Мои стили"].tap()
+        app.buttons["Чистый OLED"].tap()
+        app.navigationBars["Мои стили"].buttons.element(boundBy: 0).tap()
+        app.buttons["Тема, цвет и шрифт"].tap()
+        XCTAssertEqual(app.switches["glass-toggle"].value as? String, "1")
+    }
+    func testMultipleArtistsOfferAChoiceAndOpenSelectedArtist() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--demo", "--mini"]
+        app.launchArguments.append("--reset-settings")
+        app.launch()
+        let mini = app.buttons["mini-player-open"]
+        XCTAssertTrue(mini.waitForExistence(timeout: 10)); mini.tap()
+        let artists = app.buttons["player-artists"]
+        XCTAssertTrue(artists.waitForExistence(timeout: 10)); artists.tap()
+        XCTAssertTrue(app.navigationBars["Исполнители"].waitForExistence(timeout: 5))
+        let choice = app.descendants(matching: .any)["choose-artist-demo-orbit"].firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 5)); choice.tap()
+        XCTAssertTrue(app.staticTexts["artist-name-demo-orbit"].waitForExistence(timeout: 10))
     }
 }

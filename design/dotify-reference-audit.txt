@@ -1,0 +1,17 @@
+Dotify 1.4.2 — static reference inspection
+
+Source: user-provided IPA. No executable was run. Provisioning and certificate contents were not inspected.
+The application uses Flutter AOT, not a recoverable SwiftUI source project. Static file inventory and AOT-readable strings were inspected outside the VOLNA source tree. No fonts, branding, binary code or illustrations were copied.
+
+Observed setting groups in the binary:
+- Theme palettes, fonts and type size; glass/transparency.
+- Player background, title alignment, play control and scrubber styling.
+- Mini-player background, border, cover shape and progress.
+- Navigation layout and compact mode.
+- Lyrics cache and lyric offset.
+- Sleep timer, audio quality, crossfade, normalization and audio focus.
+- Swipe actions, local caches, presets, import/export and integrations.
+
+A string or configuration key proves that the binary contains the name; it does not prove that the corresponding feature works in a particular account or build. Runtime behavior cannot be fully recovered from the provided screenshots and AOT strings.
+
+VOLNA 0.4 independently implements the appearance/lyrics/mini-player/preset controls, sleep timer, square cover defaults and collaborator selection. Crossfade, equalizer, community themes and third-party integrations are not represented by inert switches.

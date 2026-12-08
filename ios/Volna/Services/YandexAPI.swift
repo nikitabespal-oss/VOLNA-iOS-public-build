@@ -53,6 +53,7 @@ struct ArtistPage: Decodable {
 }
 
 @MainActor final class YandexAPI {
+    var audioQuality = AudioQuality.standard
     private let session: URLSession
     private let storage: TokenStorage
     private var tokens: AuthTokens?
@@ -90,7 +91,7 @@ struct ArtistPage: Decodable {
     func validate(_ credentials: AuthTokens) async throws -> AccountStatus {
         var req = URLRequest(url: URL(string: "https://api.music.yandex.net/account/status")!)
         req.setValue("OAuth " + credentials.accessToken, forHTTPHeaderField: "Authorization")
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await self.data(for: req)
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw MusicError.invalidResponse }
         try check(http.statusCode)
@@ -201,10 +202,13 @@ struct ArtistPage: Decodable {
 
     func stream(for track: Track) async throws -> StreamDescriptor {
         if signedIn {
-            for transport in ["raw", "encraw"] {
-                do { return try await fileStream(for: track, transport: transport) }
-                catch is CancellationError { throw CancellationError() }
-                catch { /* Continue with another documented transport, then download-info. */ }
+            let qualities = audioQuality == .high ? ["hq", "nq"] : ["nq"]
+            for quality in qualities {
+                for transport in ["raw", "encraw"] {
+                    do { return try await fileStream(for: track, transport: transport, quality: quality) }
+                    catch is CancellationError { throw CancellationError() }
+                    catch { /* Try the next available quality/transport before download-info. */ }
+                }
             }
         }
         struct Variant: Decodable {
@@ -231,7 +235,7 @@ struct ArtistPage: Decodable {
         return StreamDescriptor(url: url, preview: variant.preview ?? false, bitrate: variant.bitrateInKbps ?? 0)
     }
 
-    private func fileStream(for track: Track, transport: String) async throws -> StreamDescriptor {
+    private func fileStream(for track: Track, transport: String, quality: String) async throws -> StreamDescriptor {
         struct File: Decodable {
             let trackId: MusicID; let codec: String; let bitrate: Int?
             let transport: String; let url: String; let key: String?
@@ -239,11 +243,11 @@ struct ArtistPage: Decodable {
         struct Result: Decodable { let downloadInfo: File }
         let timestamp = String(Int(Date().timeIntervalSince1970))
         let codecs = ["aac-mp4", "aac", "mp3"]
-        let message = timestamp + track.id.value + "nq" + codecs.joined() + transport
+        let message = timestamp + track.id.value + quality + codecs.joined() + transport
         let key = SymmetricKey(data: Data("kzqU4XhfCaY6B6JTHODeq5".utf8))
         let signature = Data(HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: key)).base64EncodedString().dropLast()
         let result: Result = try await request("get-file-info", query: ["ts": timestamp, "trackId": track.id.value,
-            "quality": "nq", "codecs": codecs.joined(separator: ","), "transports": transport, "sign": String(signature)],
+            "quality": quality, "codecs": codecs.joined(separator: ","), "transports": transport, "sign": String(signature)],
             headers: ["X-Yandex-Music-Client": "YandexMusicDesktopAppWindows/5.95.0"])
         let file = result.downloadInfo
         guard file.trackId == track.id, codecs.contains(file.codec) else { throw MusicError.unavailable }
@@ -311,7 +315,7 @@ struct ArtistPage: Decodable {
         if let tokens { req.setValue("OAuth " + tokens.accessToken, forHTTPHeaderField: "Authorization") }
         if let form { req.httpBody = formData(form); req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type") }
         if let json { req.httpBody = try JSONSerialization.data(withJSONObject: json); req.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await self.data(for: req)
         try Task.checkCancellation()
         guard expected == generation else { throw CancellationError() }
         guard let http = response as? HTTPURLResponse else { throw MusicError.invalidResponse }
@@ -350,11 +354,15 @@ struct ArtistPage: Decodable {
         guard generation == expected else { throw CancellationError() }
         try storage.save(updated); self.tokens = updated
     }
+    private func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        do { return try await session.data(for: request) }
+        catch let error as URLError where error.code == .cancelled { throw CancellationError() }
+    }
     private func oauth(_ path: String, form: [String: String]) async throws -> (Data, Int) {
         var req = URLRequest(url: URL(string: "https://oauth.yandex.ru/" + path)!)
         req.httpMethod = "POST"; req.httpBody = formData(form)
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        let (data, response) = try await session.data(for: req)
+        let (data, response) = try await self.data(for: req)
         try Task.checkCancellation()
         guard let response = response as? HTTPURLResponse else { throw MusicError.invalidResponse }
         if path != "token" { try check(response.statusCode) }
@@ -391,7 +399,7 @@ struct ArtistPage: Decodable {
     }
     private func externalData(_ url: URL) async throws -> Data {
         // Never send the OAuth token to CDN / lyrics storage hosts.
-        let (data, response) = try await session.data(from: url)
+        let (data, response) = try await self.data(for: URLRequest(url: url))
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse, http.url?.scheme == "https" else { throw MusicError.invalidResponse }
         try check(http.statusCode)

@@ -8,12 +8,14 @@ import SwiftUI
             RootView()
                 .environmentObject(model)
                 .environmentObject(model.playback)
+                .environmentObject(model.preferences)
                 .preferredColorScheme(.dark)
                 .tint(.white)
                 .task {
                     guard !bootstrapped else { return }
                     bootstrapped = true
                     let args = ProcessInfo.processInfo.arguments
+                    if args.contains("--reset-settings") { model.preferences.reset() }
                     if args.contains("--demo") {
                         model.enterDemo()
                         if let index = args.firstIndex(of: "--screen"), args.indices.contains(index + 1), ["player", "lyrics"].contains(args[index + 1]) {

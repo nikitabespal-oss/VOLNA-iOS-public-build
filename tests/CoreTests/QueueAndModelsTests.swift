@@ -40,6 +40,11 @@ final class QueueAndModelsTests: XCTestCase {
         XCTAssertEqual(try decoder.decode(MusicID.self, from: Data("9007199254740993".utf8)).value, "9007199254740993")
         XCTAssertEqual(try decoder.decode(MusicID.self, from: Data("\"123:456\"".utf8)).value, "123:456")
     }
+    func testCollaboratorsStayInCreditOrderWithoutDuplicateDestinations() throws {
+        let song = try JSONDecoder().decode(Track.self, from: Data(#"{"id":"1","title":"Совместный трек","artists":[{"id":"11","name":"Первый"},{"id":"22","name":"Второй"},{"id":"11","name":"Первый"}]}"#.utf8))
+        XCTAssertEqual(song.creditedArtists.map(\.id.value), ["11", "22"])
+        XCTAssertEqual(song.artistName, "Первый, Второй")
+    }
     func testLinksRequireYandexHostAndCorrectStructure() throws {
         XCTAssertEqual(MusicLink(url: try XCTUnwrap(URL(string: "https://music.yandex.ru/album/1/track/2"))), .track("2"))
         XCTAssertEqual(MusicLink(url: try XCTUnwrap(URL(string: "https://music.yandex.ru/track/2"))), .track("2"))

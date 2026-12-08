@@ -1,9 +1,12 @@
 import Foundation
 import SwiftUI
+import Combine
 
 @MainActor final class AppModel: ObservableObject {
     let api: YandexAPI
     let playback: PlaybackService
+    let preferences: AppPreferences
+    let lyricsStore: LyricsStore
     @Published var account: AccountStatus?
     @Published var isDemo = false
     @Published var likedTracks: [Track] = []
@@ -38,10 +41,29 @@ import SwiftUI
     private var pendingLikes: Set<String> = []
     private var likeReferences: [String] = []
     private var loadedLikeReferences = 0
+    var likeReferenceProgress: Int { loadedLikeReferences }
+    private var libraryTask: Task<Void, Never>?
+    private var moreLikesTask: Task<Void, Never>?
+    private var lyricsTask: Task<Void, Never>?
+    private var prefetchTask: Task<Void, Never>?
+    private var trackObservation: AnyCancellable?
+    private var queueObservation: AnyCancellable?
+    private var preferencesObservation: AnyCancellable?
+    private var lyricsTrack: MusicID?
 
-    init(api providedAPI: YandexAPI? = nil) {
+    init(api providedAPI: YandexAPI? = nil, preferences providedPreferences: AppPreferences? = nil) {
         let api = providedAPI ?? YandexAPI()
-        self.api = api; playback = PlaybackService(api: api)
+        let preferences = providedPreferences ?? AppPreferences()
+        self.api = api; self.preferences = preferences
+        playback = PlaybackService(api: api, preferences: preferences)
+        lyricsStore = LyricsStore(api: api)
+        trackObservation = playback.$track.removeDuplicates { $0?.id == $1?.id }.sink { [weak self] song in
+            Task { @MainActor in self?.trackChanged(song) }
+        }
+        queueObservation = playback.$queue.sink { [weak self] queue in
+            Task { @MainActor in self?.prefetchLyrics(queue) }
+        }
+        preferencesObservation = preferences.$settings.sink { [weak api] value in api?.audioQuality = value.audioQuality }
     }
     func restore() async {
         do {
@@ -51,6 +73,7 @@ import SwiftUI
             let status = try await api.account()
             guard expected == sessionVersion else { return }
             account = status
+            lyricsStore.setScope(status.account.uid.value)
             await loadLibrary()
         } catch { message = error.localizedDescription }
     }
@@ -83,7 +106,7 @@ import SwiftUI
         let status = try await api.validate(tokens)
         try Task.checkCancellation()
         guard loginAttempt == expected else { throw CancellationError() }
-        playback.stop(); isDemo = false
+        cancelSessionWork(); playback.stop(); isDemo = false
         try api.install(tokens)
         // Commit the new session without carrying demonstration or previous-account data.
         likedTracks = []; likedIDs = []; playlists = []; recent = []
@@ -91,36 +114,58 @@ import SwiftUI
         likeReferences = []; loadedLikeReferences = 0; hasMoreLikes = false
         loginTask = nil; loginBusy = false
         sessionVersion = UUID(); account = status; loginPresented = false; deviceCode = nil
+        lyricsStore.setScope(status.account.uid.value)
         await loadLibrary()
     }
     func loadLibrary() async {
+        if let libraryTask { await libraryTask.value; return }
+        if let moreLikesTask { await moreLikesTask.value }
+        guard account != nil, !isDemo else { return }
+        let expected = sessionVersion
+        let task = Task<Void, Never> { [weak self] in guard let self else { return }; await self.fetchLibrary() }
+        libraryTask = task
+        await task.value
+        if expected == sessionVersion { libraryTask = nil }
+    }
+    private func fetchLibrary() async {
         guard let user = account?.account.uid.value, !isDemo else { return }
         let expected = sessionVersion
         libraryLoading = true; libraryError = nil
         defer { if expected == sessionVersion { libraryLoading = false } }
+        async let collections = api.playlists(user: user)
         do {
-            async let ids = api.likedIDs(user: user)
-            async let collections = api.playlists(user: user)
-            let allIDs = try await ids
+            let allIDs = try await api.likedIDs(user: user)
             let songs = try await api.tracks(Array(allIDs.prefix(200)))
             guard expected == sessionVersion else { return }
             likeReferences = allIDs; loadedLikeReferences = min(200, allIDs.count)
             hasMoreLikes = loadedLikeReferences < allIDs.count
             likedIDs = Set(allIDs.map { String($0.split(separator: ":")[0]) })
             likedTracks = songs
-            do {
-                let lists = try await collections
-                guard expected == sessionVersion else { return }
-                playlists = lists
-            } catch {
-                guard expected == sessionVersion else { return }
-                libraryError = "Треки загружены, но плейлисты пока недоступны: " + error.localizedDescription
-            }
-        } catch is CancellationError {} catch { if expected == sessionVersion { libraryError = error.localizedDescription } }
+        } catch is CancellationError {} catch {
+            if expected == sessionVersion { libraryError = "Любимые треки: " + error.localizedDescription }
+        }
+        do {
+            let lists = try await collections
+            guard expected == sessionVersion else { return }
+            playlists = lists
+        } catch is CancellationError {} catch {
+            guard expected == sessionVersion else { return }
+            let detail = "Плейлисты: " + error.localizedDescription
+            libraryError = libraryError.map { $0 + "\n" + detail } ?? detail
+        }
     }
     func loadMoreLikes() async {
+        if let moreLikesTask { await moreLikesTask.value; return }
+        guard hasMoreLikes, !libraryLoading else { return }
+        let expected = sessionVersion
+        let task = Task<Void, Never> { [weak self] in guard let self else { return }; await self.fetchMoreLikes() }
+        moreLikesTask = task
+        await task.value
+        if expected == sessionVersion { moreLikesTask = nil }
+    }
+    private func fetchMoreLikes() async {
         guard account != nil, hasMoreLikes, !libraryLoading, !isDemo else { return }
-        libraryLoading = true; let expected = sessionVersion
+        libraryLoading = true; libraryError = nil; let expected = sessionVersion
         defer { if expected == sessionVersion { libraryLoading = false } }
         do {
             let remaining = Array(likeReferences.dropFirst(loadedLikeReferences).prefix(200))
@@ -129,7 +174,7 @@ import SwiftUI
             loadedLikeReferences += remaining.count
             hasMoreLikes = loadedLikeReferences < likeReferences.count
             likedTracks += songs.filter { song in !likedTracks.contains { $0.id == song.id } }
-        } catch { if expected == sessionVersion { libraryError = error.localizedDescription } }
+        } catch is CancellationError {} catch { if expected == sessionVersion { libraryError = error.localizedDescription } }
     }
     func toggleLike(_ song: Track) async {
         guard !pendingLikes.contains(song.id.value) else { return }
@@ -205,26 +250,48 @@ import SwiftUI
         recommendationsLoading = false; recommendationsError = nil
     }
     func loadLyrics(for song: Track?) async {
-        lyrics = nil; lyricsError = nil
+        lyricsError = nil
         guard let song else { lyricsLoading = false; return }
+        if lyricsTrack == song.id, lyrics != nil { return }
+        if lyricsTrack != song.id { lyrics = nil; lyricsTrack = song.id }
+        if let cached = lyricsStore.cached(song) { lyrics = cached; lyricsLoading = false; return }
         lyricsLoading = true
-        defer { if playback.track?.id == song.id { lyricsLoading = false } }
+        let expected = sessionVersion
+        defer { if playback.track?.id == song.id, expected == sessionVersion { lyricsLoading = false } }
         do {
-            let document: LyricsDocument
-            if isDemo, song.id.value.hasPrefix("demo-"), let file = Bundle.main.url(forResource: "volna-demo", withExtension: "lrc") {
-                document = LyricsParser.parse(try String(contentsOf: file, encoding: .utf8))
-            } else { document = try await api.lyrics(for: song) }
+            let document = try await lyricsStore.document(for: song, demo: isDemo, persist: preferences.settings.storeLyrics)
             try Task.checkCancellation()
-            guard playback.track?.id == song.id else { return }
+            guard playback.track?.id == song.id, expected == sessionVersion else { return }
             lyrics = document
         } catch is CancellationError {} catch {
-            guard playback.track?.id == song.id else { return }
+            guard playback.track?.id == song.id, expected == sessionVersion else { return }
             lyricsError = error.localizedDescription
         }
     }
+    private func trackChanged(_ song: Track?) {
+        lyricsTask?.cancel()
+        lyricsTrack = song?.id; lyrics = song.flatMap { lyricsStore.cached($0) }; lyricsError = nil
+        guard let song else { lyricsLoading = false; return }
+        recent.removeAll { $0.id == song.id }; recent.insert(song, at: 0); recent = Array(recent.prefix(30))
+        guard preferences.settings.preloadLyrics else { lyricsLoading = false; return }
+        lyricsLoading = lyrics == nil
+        lyricsTask = Task { [weak self] in await self?.loadLyrics(for: song) }
+    }
+    private func prefetchLyrics(_ queue: PlaybackQueue) {
+        prefetchTask?.cancel()
+        guard preferences.settings.preloadLyrics, isDemo || account != nil,
+              queue.tracks.indices.contains(queue.index + 1) else { return }
+        let song = queue.tracks[queue.index + 1]
+        let demo = isDemo, persist = preferences.settings.storeLyrics
+        prefetchTask = Task { [lyricsStore] in _ = try? await lyricsStore.document(for: song, demo: demo, persist: persist) }
+    }
+    private func cancelSessionWork() {
+        libraryTask?.cancel(); moreLikesTask?.cancel(); lyricsTask?.cancel(); prefetchTask?.cancel()
+        libraryTask = nil; moreLikesTask = nil; lyricsTask = nil; prefetchTask = nil
+    }
     func signOut() {
         let wasDemo = isDemo
-        cancelLogin(); sessionVersion = UUID(); playback.stop()
+        cancelLogin(); cancelSessionWork(); sessionVersion = UUID(); playback.stop(); lyricsStore.setScope("anonymous")
         account = nil; likedTracks = []; playlists = []; likedIDs = []; recent = []
         resetRecommendations()
         likeReferences = []; loadedLikeReferences = 0; hasMoreLikes = false
@@ -234,7 +301,7 @@ import SwiftUI
         else { do { try api.signOut() } catch { message = error.localizedDescription } }
     }
     func enterDemo() {
-        cancelLogin(); sessionVersion = UUID(); playback.stop(); api.resetMemory()
+        cancelLogin(); cancelSessionWork(); sessionVersion = UUID(); playback.stop(); api.resetMemory(); lyricsStore.setScope("demo")
         account = nil; playlists = []; recent = []; likeReferences = []
         resetRecommendations()
         loadedLikeReferences = 0; hasMoreLikes = false; libraryLoading = false
@@ -254,8 +321,8 @@ import SwiftUI
 
 enum Demo {
     static let tracks = [
-        Track(id: "demo-1", title: "Лунный свет", artist: "Север", duration: 24),
-        Track(id: "demo-2", title: "После дождя", artist: "Тихий океан", duration: 24),
-        Track(id: "demo-3", title: "Медленно", artist: "Орбита", duration: 24)
+        Track(id: "demo-1", title: "Лунный свет", artist: "Север", duration: 24, artistID: "demo-north", additionalArtists: [Artist(id: "demo-orbit", name: "Орбита")]),
+        Track(id: "demo-2", title: "После дождя", artist: "Тихий океан", duration: 24, artistID: "demo-ocean"),
+        Track(id: "demo-3", title: "Медленно", artist: "Орбита", duration: 24, artistID: "demo-orbit")
     ]
 }

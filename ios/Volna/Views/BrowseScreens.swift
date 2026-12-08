@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct HomeScreen: View {
+    @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var playback: PlaybackService
     @Environment(\.scenePhase) private var scenePhase
@@ -90,7 +91,6 @@ struct HomeScreen: View {
         .onChange(of: model.playerPresented) { _, _ in updateMotion() }
         .onChange(of: model.loginPresented) { _, _ in updateMotion() }
         .onReceive(shake.events) { _ in remixWave() }
-        .sensoryFeedback(.impact(weight: .medium), trigger: waveBurst)
         .navigationBarTitleDisplayMode(.inline)
     }
     private var waveHero: some View {
@@ -132,6 +132,7 @@ struct HomeScreen: View {
     }
     private func remixWave() {
         guard !playback.waveLoading else { return }
+        if preferences.settings.haptics { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
         waveBurst += 1; model.startWave()
     }
     private func updateMotion() {
@@ -340,7 +341,12 @@ struct LibraryScreen: View {
                         }.padding(20).glassSurface(radius: 25)
                     }.buttonStyle(.plain)
                     if model.libraryLoading { ProgressView().frame(maxWidth: .infinity) }
-                    if let error = model.libraryError { StatusCard(title: "Коллекция не загрузилась", icon: "wifi.exclamationmark", detail: error) }
+                    if let error = model.libraryError {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(error).font(.footnote).foregroundStyle(.secondary)
+                            Button("Повторить загрузку") { Task { await model.loadLibrary() } }
+                        }
+                    }
                     Text("Мои плейлисты").font(.title2.bold())
                     ForEach(model.playlists) { playlist in PlaylistLink(playlist: playlist) }
                     if model.playlists.isEmpty, !model.libraryLoading {
@@ -382,7 +388,7 @@ struct PlaylistLink: View {
     var body: some View {
         NavigationLink(value: MusicRoute.playlist(user: playlist.owner.uid.value, kind: playlist.kind.value)) {
             HStack(spacing: 15) {
-                ArtworkView(url: playlist.artworkURL, seed: playlist.id, radius: 13).frame(width: 64, height: 64)
+                ArtworkView(url: playlist.artworkURL, seed: playlist.id).frame(width: 64, height: 64)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(playlist.title).font(.headline).lineLimit(2)
                     Text("\(playlist.trackCount ?? 0) треков").font(.subheadline).foregroundStyle(.secondary)

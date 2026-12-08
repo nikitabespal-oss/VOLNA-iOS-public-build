@@ -1,18 +1,18 @@
 import Foundation
 
-public struct KaraokeWord: Equatable, Sendable {
+public struct KaraokeWord: Codable, Equatable, Sendable {
     public let text: String
     public let start: Double
 }
 
-public struct LyricLine: Identifiable, Equatable, Sendable {
+public struct LyricLine: Codable, Identifiable, Equatable, Sendable {
     public let id: Int
     public let text: String
     public let start: Double?
     public let words: [KaraokeWord]
 }
 
-public struct LyricsDocument: Equatable, Sendable {
+public struct LyricsDocument: Codable, Equatable, Sendable {
     public let lines: [LyricLine]
     public var synchronized: Bool { lines.contains { $0.start != nil } }
     public var wordSynchronized: Bool { lines.contains { !$0.words.isEmpty } }

@@ -49,16 +49,20 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
     public let coverUri: String?
     public let contentWarning: String?
     public let available: Bool?
-    public var artistName: String { (artists ?? []).map(\.name).joined(separator: ", ") }
+    public var creditedArtists: [Artist] {
+        var known = Set<MusicID>()
+        return (artists ?? []).filter { known.insert($0.id).inserted }
+    }
+    public var artistName: String { creditedArtists.map(\.name).joined(separator: ", ") }
     public var duration: Double { (durationMs ?? 0) / 1000 }
     public var artworkURL: URL? { Artwork.url(coverUri ?? albums?.first?.coverUri) }
     public var playbackID: String {
         if let album = albums?.first { return "\(id.value):\(album.id.value)" }
         return id.value
     }
-    public init(id: String, title: String, artist: String, duration: Double = 180, coverUri: String? = nil) {
+    public init(id: String, title: String, artist: String, duration: Double = 180, coverUri: String? = nil, artistID: String = "demo-artist", additionalArtists: [Artist] = []) {
         self.id = MusicID(id); self.title = title
-        artists = [Artist(id: "demo-artist", name: artist)]
+        artists = [Artist(id: artistID, name: artist)] + additionalArtists
         albums = nil; durationMs = duration * 1000
         self.coverUri = coverUri; contentWarning = nil; available = true
     }

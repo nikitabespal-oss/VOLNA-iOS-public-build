@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var playback: PlaybackService
+    @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var transition
     @StateObject private var dock = BottomDockState()
@@ -11,7 +12,7 @@ struct RootView: View {
     @State private var settingsPresented = false
     var body: some View {
         ZStack {
-            Color(red: 0.025, green: 0.025, blue: 0.03).ignoresSafeArea()
+            preferences.background.ignoresSafeArea()
             VStack(spacing: 0) {
             NavigationStack {
                 Group {
@@ -31,16 +32,16 @@ struct RootView: View {
             if !keyboardVisible {
                 VStack(spacing: 10) {
                     if let song = playback.track { miniPlayer(song) }
-                    if dock.showsNavigation {
+                    if navigationVisible {
                         HStack(spacing: 4) {
                             tabButton(0, "Главная", "house")
                             tabButton(2, "Медиатека", "folder")
                             tabButton(1, "Поиск", "magnifyingglass")
                             Button { settingsPresented = true } label: {
-                                Text(profileInitial).font(.system(size: 13, weight: .semibold))
-                                    .frame(width: 28, height: 28).background(Color(red: 0.94, green: 0.29, blue: 0.32), in: Circle())
-                                    .frame(maxWidth: .infinity).frame(height: 44)
-                            }.buttonStyle(.plain).accessibilityLabel("Профиль и настройки")
+                                Image(systemName: "gearshape").font(.system(size: 23))
+                                    .foregroundStyle(.white.opacity(0.65))
+                                    .frame(maxWidth: .infinity).frame(height: preferences.settings.compactNavigation ? 36 : 44)
+                            }.buttonStyle(.plain).accessibilityLabel("Настройки").accessibilityIdentifier("open-settings")
                         }.padding(7).glassSurface(radius: 32)
                             .accessibilityElement(children: .contain).accessibilityIdentifier("bottom-navigation")
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -50,8 +51,9 @@ struct RootView: View {
             }
             }
         }
-        .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: playback.track != nil)
-        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.92), value: dock.showsNavigation)
+        .animation(reduceMotion || preferences.settings.reduceAnimations ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: playback.track != nil)
+        .animation(reduceMotion || preferences.settings.reduceAnimations ? nil : .spring(response: 0.30, dampingFraction: 0.92), value: navigationVisible)
+        .tint(preferences.accent).fontDesign(preferences.settings.font.design)
         .environmentObject(dock)
         .onChange(of: tab) { _, _ in dock.resetScroll() }
         .sheet(isPresented: $model.loginPresented, onDismiss: model.cancelLogin) { LoginScreen().presentationDetents([.large]).presentationDragIndicator(.visible) }
@@ -83,17 +85,14 @@ struct RootView: View {
         } label: {
             Image(systemName: tab == index && symbol != "magnifyingglass" ? symbol + ".fill" : symbol)
             .font(.system(size: 23, weight: tab == index ? .semibold : .regular))
-            .foregroundStyle(tab == index ? .white : .white.opacity(0.5))
-            .frame(maxWidth: .infinity).frame(height: 44)
+            .foregroundStyle(tab == index ? preferences.accent : .white.opacity(0.5))
+            .frame(maxWidth: .infinity).frame(height: preferences.settings.compactNavigation ? 36 : 44)
             .background {
                 if tab == index { Capsule().fill(.white.opacity(0.10)).matchedGeometryEffect(id: "selected-tab", in: transition) }
             }.contentShape(Capsule())
         }.buttonStyle(.plain).accessibilityLabel(title).accessibilityAddTraits(tab == index ? [.isSelected] : [])
     }
-    private var profileInitial: String {
-        let name = model.account?.account.displayName ?? "V"
-        return String(name.prefix(1)).uppercased()
-    }
+    private var navigationVisible: Bool { !dock.detailPresented && (!preferences.settings.hideNavigationOnScroll || dock.showsNavigation) }
     private func miniPlayer(_ song: Track) -> some View {
         HStack(spacing: 11) {
             Button { model.playerPresented = true } label: {
@@ -114,6 +113,13 @@ struct RootView: View {
                     .frame(width: 42, height: 44)
             }.buttonStyle(.plain).accessibilityLabel(playback.isPlaying ? "Пауза" : "Воспроизвести").accessibilityIdentifier("mini-player-play")
         }.padding(10).glassSurface(radius: 34)
+            .overlay(alignment: .bottom) {
+                if preferences.settings.miniProgress {
+                    GeometryReader { geometry in
+                        Capsule().fill(preferences.accent.opacity(0.7)).frame(width: geometry.size.width * min(1, max(0, playback.position / max(1, playback.duration))), height: 2)
+                    }.frame(height: 2).padding(.horizontal, 22).padding(.bottom, 3).allowsHitTesting(false)
+                }
+            }
             .highPriorityGesture(DragGesture(minimumDistance: 18).onEnded { value in
                 switch TrackSwipe.intent(horizontal: Double(value.translation.width), vertical: Double(value.translation.height)) {
                 case .next: playback.swipe(.next)
@@ -125,7 +131,7 @@ struct RootView: View {
     }
     @ViewBuilder private func artworkSource(_ song: Track) -> some View {
         if #available(iOS 18.0, *) {
-            ArtworkView(url: song.artworkURL, seed: song.id.value, radius: 23).matchedTransitionSource(id: "player-cover", in: transition)
-        } else { ArtworkView(url: song.artworkURL, seed: song.id.value, radius: 23) }
+            ArtworkView(url: song.artworkURL, seed: song.id.value, radius: preferences.settings.miniShape.radius).matchedTransitionSource(id: "player-cover", in: transition)
+        } else { ArtworkView(url: song.artworkURL, seed: song.id.value, radius: preferences.settings.miniShape.radius) }
     }
 }

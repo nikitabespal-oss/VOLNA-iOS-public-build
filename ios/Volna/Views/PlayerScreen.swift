@@ -2,15 +2,16 @@ import SwiftUI
 import MediaPlayer
 
 private enum PlayerSheet: Identifiable {
-    case queue, artist(String), settings
+    case queue, artist(String), artists([Artist]), settings
     var id: String {
-        switch self { case .queue: return "queue"; case .artist(let id): return "artist-" + id; case .settings: return "settings" }
+        switch self { case .queue: return "queue"; case .artist(let id): return "artist-" + id; case .artists: return "artists"; case .settings: return "settings" }
     }
 }
 
 struct PlayerScreen: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var playback: PlaybackService
+    @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sheet: PlayerSheet?
@@ -20,11 +21,8 @@ struct PlayerScreen: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                Color.black.ignoresSafeArea()
+                MusicBackdrop(song: playback.track)
                 if let song = playback.track {
-                    ArtworkView(url: song.artworkURL, seed: song.id.value, radius: 0)
-                        .blur(radius: 80).opacity(0.75).ignoresSafeArea()
-                    LinearGradient(stops: [.init(color: .black.opacity(0.15), location: 0), .init(color: .black.opacity(0.6), location: 0.45), .init(color: .black, location: 0.78)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
                     let cover = min(geometry.size.width - 36, max(180, geometry.size.height - 348))
                     let largeGap = max(10, (geometry.size.height - cover - 332) / 2)
                     ScrollView(showsIndicators: false) {
@@ -60,6 +58,7 @@ struct PlayerScreen: View {
                     switch item {
                     case .queue: QueueScreen()
                     case .artist(let id): ArtistScreen(id: id)
+                    case .artists(let artists): ArtistSelectionList(artists: artists)
                     case .settings: PlayerSettingsScreen()
                     }
                 }.musicDestinations()
@@ -85,8 +84,8 @@ struct PlayerScreen: View {
             Menu {
                 Button("Очередь", systemImage: "list.bullet") { sheet = .queue }
                 Button("Настройки воспроизведения", systemImage: "slider.horizontal.3") { sheet = .settings }
-                if let artist = playback.track?.artists?.first, !model.isDemo {
-                    Button("Исполнитель", systemImage: "person") { sheet = .artist(artist.id.value) }
+                if let song = playback.track, !song.creditedArtists.isEmpty {
+                    Button(song.creditedArtists.count > 1 ? "Исполнители" : "Исполнитель", systemImage: "person.2") { openArtists(song) }
                 }
                 Button("Переподключить поток", systemImage: "arrow.clockwise") { playback.select(playback.queue.index) }
             } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20)).frame(width: 44, height: 44) }
@@ -96,15 +95,15 @@ struct PlayerScreen: View {
 
     private func coverCarousel(_ song: Track, size: CGFloat) -> some View {
         ZStack {
-            ArtworkView(url: song.artworkURL, seed: song.id.value, radius: 20)
+            ArtworkView(url: song.artworkURL, seed: song.id.value)
                 .id(song.id)
                 .transition(.asymmetric(insertion: .move(edge: swipeLeft ? .trailing : .leading).combined(with: .opacity), removal: .move(edge: swipeLeft ? .leading : .trailing).combined(with: .opacity)))
                 .offset(x: dragX * 0.28)
         }
         .frame(width: size, height: size).clipped()
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: preferences.settings.coverRadius, style: .continuous))
         .shadow(color: .black.opacity(0.2), radius: 24, y: 12)
-        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.88), value: song.id)
+        .animation(reduceMotion || preferences.settings.reduceAnimations ? nil : .spring(response: 0.36, dampingFraction: 0.88), value: song.id)
         .accessibilityElement(children: .ignore).accessibilityLabel("Обложка: \(song.title)")
         .accessibilityIdentifier("player-artwork")
         .simultaneousGesture(DragGesture(minimumDistance: 18).updating($dragX) { value, state, _ in
@@ -119,18 +118,24 @@ struct PlayerScreen: View {
     }
 
     private func metadata(_ song: Track) -> some View {
-        VStack(spacing: 6) {
+        VStack(alignment: preferences.settings.centerPlayerTitle ? .center : .leading, spacing: 6) {
             Text(song.title).font(.system(size: 25, weight: .bold)).lineLimit(1).minimumScaleFactor(0.65)
                 .accessibilityIdentifier("player-title")
             Button {
-                if let id = song.artists?.first?.id.value, !model.isDemo { sheet = .artist(id) }
+                openArtists(song)
             } label: {
                 HStack(spacing: 6) {
                     ArtworkView(url: song.artists?.first?.artworkURL, seed: song.artists?.first?.id.value ?? "artist", radius: 10).frame(width: 19, height: 19)
                     Text(playback.preview ? "\(song.artistName) · Фрагмент" : song.artistName).font(.system(size: 16)).foregroundStyle(.secondary).lineLimit(1)
                 }
-            }.buttonStyle(.plain)
-        }.frame(maxWidth: .infinity)
+            }.buttonStyle(.plain).accessibilityIdentifier("player-artists")
+                .accessibilityHint(song.creditedArtists.count > 1 ? "Выбрать исполнителя" : "Открыть исполнителя")
+        }.frame(maxWidth: .infinity, alignment: preferences.settings.centerPlayerTitle ? .center : .leading)
+    }
+    private func openArtists(_ song: Track) {
+        let artists = song.creditedArtists
+        if artists.count > 1 { sheet = .artists(artists) }
+        else if let artist = artists.first { sheet = .artist(artist.id.value) }
     }
 
     private var transport: some View {
@@ -146,7 +151,7 @@ struct PlayerScreen: View {
                 Group {
                     if playback.busy { ProgressView().scaleEffect(1.3) }
                     else { Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 34, weight: .semibold)).contentTransition(.symbolEffect(.replace)) }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }.foregroundStyle(preferences.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
             }.accessibilityLabel(playback.isPlaying ? "Пауза" : "Воспроизвести").accessibilityIdentifier("player-play")
             Button { playback.next() } label: {
                 Image(systemName: "forward.end.fill").font(.system(size: 25)).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -177,6 +182,7 @@ struct PlayerScreen: View {
 }
 
 private struct PlayerScrubber: View {
+    @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var playback: PlaybackService
     @State private var scrubbing = false
     @State private var proposed = 0.0
@@ -186,7 +192,7 @@ private struct PlayerScrubber: View {
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.09)).frame(height: 4)
-                    Capsule().fill(.white).frame(width: geometry.size.width * min(1, max(0, displayed / max(1, playback.duration))), height: scrubbing ? 6 : 4)
+                    Capsule().fill(preferences.accent).frame(width: geometry.size.width * min(1, max(0, displayed / max(1, playback.duration))), height: scrubbing ? 6 : 4)
                 }.frame(height: 22).contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                         scrubbing = true

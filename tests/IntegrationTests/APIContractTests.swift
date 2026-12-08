@@ -165,4 +165,17 @@ final class StubURLProtocol: URLProtocol {
         XCTAssertFalse(stream.preview)
         XCTAssertEqual(stream.url.path, "/full.mp3")
     }
+    func testUnavailableHighQualityFallsBackToStandardFullStream() async throws {
+        let api = api(json: "{}", credentials: AuthTokens(accessToken: "fixture-token", refreshToken: nil, expiresAt: nil))
+        api.audioQuality = .high
+        StubURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/get-file-info")
+            let quality = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "quality" }?.value
+            if quality == "hq" { return (403, Data("{}".utf8)) }
+            return (200, Data(#"{"result":{"downloadInfo":{"trackId":"101","codec":"mp3","bitrate":192,"transport":"raw","url":"https://fixture.yandex.net/full.mp3"}}}"#.utf8))
+        }
+        let stream = try await api.stream(for: Track(id: "101", title: "Тест", artist: "Тест"))
+        XCTAssertFalse(stream.preview)
+        XCTAssertEqual(stream.bitrate, 192)
+    }
 }

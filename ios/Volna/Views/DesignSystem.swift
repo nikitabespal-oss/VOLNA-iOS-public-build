@@ -17,8 +17,12 @@ extension View {
 }
 
 struct GlassSurface: ViewModifier {
+    @EnvironmentObject private var preferences: AppPreferences
     let radius: CGFloat
     @ViewBuilder func body(content: Content) -> some View {
+        if !preferences.settings.glass {
+            content.background(.white.opacity(preferences.settings.surfaceOpacity), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        } else {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
@@ -26,6 +30,7 @@ struct GlassSurface: ViewModifier {
         #else
         fallback(content)
         #endif
+        }
     }
     private func fallback(_ content: Content) -> some View {
         content
@@ -37,9 +42,10 @@ struct GlassSurface: ViewModifier {
 enum MusicRoute: Hashable { case artist(String), album(String), playlist(user: String, kind: String), likes }
 
 struct ArtworkView: View {
+    @EnvironmentObject private var preferences: AppPreferences
     let url: URL?
     var seed = "volna"
-    var radius: CGFloat = 18
+    var radius: CGFloat? = nil
     var body: some View {
         GeometryReader { geometry in
             ZStack {
@@ -53,7 +59,7 @@ struct ArtworkView: View {
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: radius ?? CGFloat(preferences.settings.coverRadius), style: .continuous))
         }
         .accessibilityHidden(true)
     }
@@ -95,6 +101,7 @@ struct StatusCard: View {
 }
 
 struct TrackRow: View {
+    @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var playback: PlaybackService
     let track: Track
@@ -103,7 +110,7 @@ struct TrackRow: View {
         HStack(spacing: 12) {
             Button(action: action) {
                 HStack(spacing: 12) {
-                    ArtworkView(url: track.artworkURL, seed: track.id.value, radius: 11).frame(width: 52, height: 52)
+                    ArtworkView(url: track.artworkURL, seed: track.id.value).frame(width: preferences.settings.compactRows ? 44 : 52, height: preferences.settings.compactRows ? 44 : 52)
                         .overlay {
                             if playback.track?.id == track.id, playback.isPlaying {
                                 Image(systemName: "waveform").font(.title3).padding(10).background(.black.opacity(0.5), in: Circle())
@@ -122,8 +129,12 @@ struct TrackRow: View {
             }.buttonStyle(.plain).accessibilityIdentifier("track-row-\(track.id.value)")
             Menu {
                 Button(model.likedIDs.contains(track.id.value) ? "Убрать из любимых" : "Мне нравится", systemImage: "heart") { Task { await model.toggleLike(track) } }
-                if let artist = track.artists?.first {
-                    NavigationLink(value: MusicRoute.artist(artist.id.value)) { Label("Исполнитель", systemImage: "person") }
+                if track.creditedArtists.count > 1 {
+                    Menu("Исполнители", systemImage: "person.2") {
+                        ForEach(track.creditedArtists) { artist in NavigationLink(value: MusicRoute.artist(artist.id.value)) { Text(artist.name) } }
+                    }
+                } else if let artist = track.artists?.first {
+                    NavigationLink(value: MusicRoute.artist(artist.id.value)) { Label(artist.name, systemImage: "person") }
                 }
                 if let album = track.albums?.first {
                     NavigationLink(value: MusicRoute.album(album.id.value)) { Label("Альбом", systemImage: "square.stack") }
@@ -132,7 +143,7 @@ struct TrackRow: View {
             } label: { Image(systemName: "ellipsis").frame(width: 36, height: 44).contentShape(Rectangle()) }
             .accessibilityLabel("Действия с треком \(track.title)")
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, preferences.settings.compactRows ? 3 : 5)
     }
 }
 
@@ -152,14 +163,15 @@ func timeLabel(_ time: Double) -> String {
 }
 
 struct DotWave: View {
+    @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var active = false
     var burst = 0
     var body: some View {
-        TimelineView(.animation(minimumInterval: active ? 1.0 / 60 : 1.0 / 30, paused: reduceMotion)) { timeline in
+        TimelineView(.animation(minimumInterval: active ? 1.0 / 60 : 1.0 / 30, paused: reduceMotion || !preferences.settings.animateWave || preferences.settings.reduceAnimations)) { timeline in
             Canvas { context, size in
                 let width = Double(size.width), height = Double(size.height)
-                let phase: Double = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate * 0.65
+                let phase: Double = reduceMotion || !preferences.settings.animateWave || preferences.settings.reduceAnimations ? 0 : timeline.date.timeIntervalSinceReferenceDate * 0.65 * preferences.settings.waveSpeed
                 let breath = 1 + sin(phase * 1.6) * (active ? 0.065 : 0.025)
                 for row in 0..<43 {
                     for column in 0..<57 {
@@ -178,14 +190,14 @@ struct DotWave: View {
                         let pointX: Double = (x + 1) / 2 * (width - 12) + 6
                         let pointY: Double = (y + 1) / 2 * (height - 12) + 6
                         let rect = CGRect(x: pointX - diameter / 2, y: pointY - diameter / 2, width: diameter, height: diameter)
-                        context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(intensity)))
+                        context.fill(Path(ellipseIn: rect), with: .color(preferences.accent.opacity(intensity)))
                     }
                 }
             }
         }
         .phaseAnimator([false, true], trigger: burst) { content, expanded in
-            content.scaleEffect(reduceMotion ? 1 : expanded ? 1.07 : 1)
-                .rotationEffect(.degrees(reduceMotion ? 0 : expanded ? 4 : 0))
+            content.scaleEffect(reduceMotion || preferences.settings.reduceAnimations ? 1 : expanded ? 1.07 : 1)
+                .rotationEffect(.degrees(reduceMotion || preferences.settings.reduceAnimations ? 0 : expanded ? 4 : 0))
         } animation: { _ in .spring(response: 0.38, dampingFraction: 0.6) }
         .accessibilityHidden(true)
     }

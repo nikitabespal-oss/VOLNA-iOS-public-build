@@ -4,19 +4,18 @@ import UniformTypeIdentifiers
 struct LyricsScreen: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var playback: PlaybackService
+    @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
     @AppStorage("lyricsAdjustment") private var adjustment = 0.0
     @State private var follow = true
     @State private var showTiming = false
     @State private var importing = false
+    @State private var appearance = false
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.black.ignoresSafeArea()
-                if let song = playback.track {
-                    ArtworkView(url: song.artworkURL, seed: song.id.value, radius: 0).blur(radius: 85).opacity(0.45).ignoresSafeArea()
-                }
+                MusicBackdrop(song: playback.track, intensity: 0.6)
                 VStack(spacing: 0) {
                     if let lyrics = model.lyrics, !lyrics.isEmpty {
                         let active = lyrics.activeIndex(at: playback.position, adjustment: adjustment)
@@ -28,14 +27,14 @@ struct LyricsScreen: View {
                                             if let start = line.start { playback.seek(to: max(0, start - adjustment)); follow = true }
                                         } label: {
                                             Group {
-                                                if !line.words.isEmpty, active == index {
-                                                    WordFlow(spacing: 0, lineSpacing: 4) {
+                                                if preferences.settings.wordKaraoke, !line.words.isEmpty, active == index {
+                                                    WordFlow(spacing: 0, lineSpacing: 4, centered: preferences.settings.centerLyrics) {
                                                         ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
                                                             let progress = lyrics.wordProgress(line: index, word: wordIndex, at: playback.position, adjustment: adjustment, duration: playback.duration)
                                                             Text(word.text).foregroundStyle(.white.opacity(0.28))
                                                                 .overlay(alignment: .leading) {
                                                                     GeometryReader { geometry in
-                                                                        Text(word.text).foregroundStyle(.white)
+                                                                        Text(word.text).foregroundStyle(preferences.accent)
                                                                             .mask(alignment: .leading) { Rectangle().frame(width: geometry.size.width * progress) }
                                                                     }
                                                                 }.fixedSize()
@@ -43,15 +42,15 @@ struct LyricsScreen: View {
                                                     }
                                                 } else {
                                                     Text(line.text.isEmpty ? "•••" : line.text)
-                                                        .foregroundStyle(.white.opacity(active == index || !lyrics.synchronized ? 1 : 0.3))
-                                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                                        .blur(radius: active == index || !lyrics.synchronized || reduceMotion ? 0 : 0.35)
+                                                        .foregroundStyle(active == index || !lyrics.synchronized ? preferences.accent : .white.opacity(0.3))
+                                                        .frame(maxWidth: .infinity, alignment: preferences.settings.centerLyrics ? .center : .leading)
+                                                        .blur(radius: active == index || !lyrics.synchronized || reduceMotion || !preferences.settings.blurInactiveLyrics ? 0 : 0.55)
                                                 }
                                             }
-                                            .font(.system(size: 30, weight: .bold, design: .rounded))
-                                            .multilineTextAlignment(.leading)
-                                            .scaleEffect(active == index && !reduceMotion ? 1.015 : 1, anchor: .leading)
-                                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: active == index)
+                                            .font(.system(size: preferences.settings.lyricsSize, weight: .bold, design: preferences.settings.font.design))
+                                            .multilineTextAlignment(preferences.settings.centerLyrics ? .center : .leading)
+                                            .scaleEffect(active == index && !reduceMotion && !preferences.settings.reduceAnimations ? 1.015 : 1, anchor: preferences.settings.centerLyrics ? .center : .leading)
+                                            .animation(reduceMotion || preferences.settings.reduceAnimations ? nil : .easeInOut(duration: 0.3), value: active == index)
                                             .contentShape(Rectangle())
                                         }.buttonStyle(.plain).disabled(line.start == nil)
                                             .accessibilityLabel(line.text)
@@ -74,7 +73,7 @@ struct LyricsScreen: View {
                             Button("К текущей строке", systemImage: "arrow.up.arrow.down") { follow = true }
                                 .font(.subheadline.bold()).padding(14).glassSurface(radius: 25).padding(.bottom, 12)
                         }
-                        Text(lyrics.wordSynchronized ? "Караоке · по словам" : lyrics.synchronized ? "Караоке · по строкам" : "Текст без временных меток")
+                        Text(lyrics.wordSynchronized && preferences.settings.wordKaraoke ? "Караоке · по словам" : lyrics.synchronized ? "Караоке · по строкам" : "Текст без временных меток")
                             .font(.caption).foregroundStyle(.secondary).padding(.bottom, 12)
                     } else if model.lyricsLoading {
                         Spacer(); ProgressView("Загружаем текст…"); Spacer()
@@ -101,12 +100,20 @@ struct LyricsScreen: View {
                 ToolbarItem(placement: .topBarLeading) { Button { dismiss() } label: { Image(systemName: "chevron.down") }.accessibilityLabel("Закрыть текст") }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Button("Оформление текста", systemImage: "textformat.size") { appearance = true }
                         Button("Настроить синхронизацию", systemImage: "slider.horizontal.3") { showTiming = true }
                         Button("Открыть свой LRC или TXT", systemImage: "doc") { importing = true }
                     } label: { Image(systemName: "ellipsis") }.accessibilityLabel("Настройки текста")
                 }
             }
-            .onChange(of: playback.track?.id) { _, _ in follow = true }
+            .onAppear { follow = preferences.settings.lyricsFollow }
+            .onChange(of: playback.track?.id) { _, _ in follow = preferences.settings.lyricsFollow }
+            .onChange(of: preferences.settings.lyricsFollow) { _, value in follow = value }
+            .sheet(isPresented: $appearance) {
+                NavigationStack {
+                    LyricsSettingsScreen().toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Готово") { appearance = false } } }
+                }.presentationDragIndicator(.visible)
+            }
             .sheet(isPresented: $showTiming) {
                 VStack(spacing: 22) {
                     Text("Синхронизация").font(.title2.bold())
@@ -133,6 +140,7 @@ struct LyricsScreen: View {
 private struct WordFlow: Layout {
     var spacing: CGFloat
     var lineSpacing: CGFloat
+    var centered = false
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         layout(width: proposal.width ?? 320, subviews: subviews).size
     }
@@ -145,10 +153,23 @@ private struct WordFlow: Layout {
     private func layout(width: CGFloat, subviews: Subviews) -> (size: CGSize, positions: [CGPoint]) {
         var x: CGFloat = 0, y: CGFloat = 0, height: CGFloat = 0
         var points: [CGPoint] = []
+        var rowStarts = [0]
+        var rowWidths: [CGFloat] = []
         for view in subviews {
             let size = view.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width { x = 0; y += height + lineSpacing; height = 0 }
+            if x > 0, x + size.width > width {
+                rowWidths.append(max(0, x - spacing)); rowStarts.append(points.count)
+                x = 0; y += height + lineSpacing; height = 0
+            }
             points.append(CGPoint(x: x, y: y)); x += size.width + spacing; height = max(height, size.height)
+        }
+        rowWidths.append(max(0, x - spacing))
+        if centered {
+            for row in rowStarts.indices {
+                let end = row + 1 < rowStarts.count ? rowStarts[row + 1] : points.count
+                let shift = max(0, (width - rowWidths[row]) / 2)
+                for index in rowStarts[row]..<end { points[index].x += shift }
+            }
         }
         return (CGSize(width: width, height: y + height), points)
     }
