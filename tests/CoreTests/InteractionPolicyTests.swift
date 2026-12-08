@@ -32,6 +32,16 @@ final class InteractionPolicyTests: XCTestCase {
         policy.reset()
         XCTAssertFalse(policy.hidden)
     }
+    func testViewportResizeAndShowingDockPreserveScrollDirection() {
+        var policy = DockScrollPolicy()
+        policy.drag(translation: -80, contentOffset: 80)
+        XCTAssertTrue(policy.hidden)
+        policy.rebase(translation: -40) // Viewport enlarged after the dock collapsed.
+        XCTAssertTrue(policy.hidden)
+        policy.show()
+        policy.drag(translation: -30, contentOffset: 30)
+        XCTAssertFalse(policy.hidden, "Reverse scrolling must not be interpreted as a fresh upward finger drag")
+    }
     func testShakeRequiresTwoPeaksAndIgnoresCooldownAndOrdinaryMovement() {
         var detector = ShakeDetector()
         XCTAssertFalse(detector.sample(magnitude: 1.1, time: 0))

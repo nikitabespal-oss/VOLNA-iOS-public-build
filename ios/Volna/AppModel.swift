@@ -164,7 +164,8 @@ import SwiftUI
         playback.startWave(seeds: seeds ?? wavePreferences.seeds)
     }
     func applyWavePreferences(_ preferences: WavePreferences) {
-        wavePreferences = preferences; preferences.save(); startWave()
+        wavePreferences = preferences; preferences.save()
+        if account != nil || isDemo { startWave() }
     }
     func loadWaveOptions() async {
         guard !waveOptionsLoading else { return }
