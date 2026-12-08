@@ -44,8 +44,8 @@ jobs:
           mkdir -p output/Payload
           cp -R "$APP" output/Payload/
           cd output
-          zip -qry VOLNA-0.3.0-unsigned.ipa Payload
-          shasum -a 256 VOLNA-0.3.0-unsigned.ipa > VOLNA-SHA256.txt
+          zip -qry VOLNA-0.3.1-unsigned.ipa Payload
+          shasum -a 256 VOLNA-0.3.1-unsigned.ipa > VOLNA-SHA256.txt
       - uses: actions/upload-artifact@v4
         if: steps.package.outcome == 'success'
         with:

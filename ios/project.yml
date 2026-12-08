@@ -5,8 +5,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: '5.0'
-    MARKETING_VERSION: '0.3.0'
-    CURRENT_PROJECT_VERSION: '3'
+    MARKETING_VERSION: '0.3.1'
+    CURRENT_PROJECT_VERSION: '4'
     TARGETED_DEVICE_FAMILY: '1'
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 targets:
@@ -27,8 +27,8 @@ targets:
       path: Volna/Info.plist
       properties:
         CFBundleDisplayName: VOLNA
-        CFBundleShortVersionString: '0.3.0'
-        CFBundleVersion: '3'
+        CFBundleShortVersionString: '0.3.1'
+        CFBundleVersion: '4'
         UILaunchScreen: {}
         UIBackgroundModes: [audio]
         NSMotionUsageDescription: Встряхивание iPhone обновляет музыкальную волну на главной.

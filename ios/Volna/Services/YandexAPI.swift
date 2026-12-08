@@ -21,7 +21,12 @@ struct AccountStatus: Decodable {
     let account: Account
     struct Account: Decodable { let uid: MusicID; let displayName: String?; let login: String? }
 }
-struct StreamDescriptor { let url: URL; let preview: Bool; let bitrate: Int }
+struct StreamDescriptor {
+    let url: URL; let preview: Bool; let bitrate: Int; let temporary: Bool
+    init(url: URL, preview: Bool, bitrate: Int, temporary: Bool = false) {
+        self.url = url; self.preview = preview; self.bitrate = bitrate; self.temporary = temporary
+    }
+}
 private struct APIEnvelope<V: Decodable>: Decodable { let result: V }
 struct DeviceCode: Decodable {
     let deviceCode: String; let userCode: String; let verificationURL: URL
@@ -196,9 +201,11 @@ struct ArtistPage: Decodable {
 
     func stream(for track: Track) async throws -> StreamDescriptor {
         if signedIn {
-            do { return try await fileStream(for: track) }
-            catch is CancellationError { throw CancellationError() }
-            catch { /* Older accounts and servers can still use download-info. */ }
+            for transport in ["raw", "encraw"] {
+                do { return try await fileStream(for: track, transport: transport) }
+                catch is CancellationError { throw CancellationError() }
+                catch { /* Continue with another documented transport, then download-info. */ }
+            }
         }
         struct Variant: Decodable {
             let codec: String; let bitrateInKbps: Int?; let preview: Bool?
@@ -224,23 +231,49 @@ struct ArtistPage: Decodable {
         return StreamDescriptor(url: url, preview: variant.preview ?? false, bitrate: variant.bitrateInKbps ?? 0)
     }
 
-    private func fileStream(for track: Track) async throws -> StreamDescriptor {
+    private func fileStream(for track: Track, transport: String) async throws -> StreamDescriptor {
         struct File: Decodable {
             let trackId: MusicID; let codec: String; let bitrate: Int?
-            let transport: String; let url: String
+            let transport: String; let url: String; let key: String?
         }
         struct Result: Decodable { let downloadInfo: File }
         let timestamp = String(Int(Date().timeIntervalSince1970))
         let codecs = ["aac-mp4", "aac", "mp3"]
-        let message = timestamp + track.id.value + "nq" + codecs.joined() + "raw"
+        let message = timestamp + track.id.value + "nq" + codecs.joined() + transport
         let key = SymmetricKey(data: Data("kzqU4XhfCaY6B6JTHODeq5".utf8))
         let signature = Data(HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: key)).base64EncodedString().dropLast()
         let result: Result = try await request("get-file-info", query: ["ts": timestamp, "trackId": track.id.value,
-            "quality": "nq", "codecs": codecs.joined(separator: ","), "transports": "raw", "sign": String(signature)],
+            "quality": "nq", "codecs": codecs.joined(separator: ","), "transports": transport, "sign": String(signature)],
             headers: ["X-Yandex-Music-Client": "YandexMusicDesktopAppWindows/5.95.0"])
         let file = result.downloadInfo
-        guard file.trackId == track.id, file.transport == "raw", codecs.contains(file.codec) else { throw MusicError.unavailable }
-        return StreamDescriptor(url: try trustedURL(file.url), preview: false, bitrate: file.bitrate ?? 0)
+        guard file.trackId == track.id, codecs.contains(file.codec) else { throw MusicError.unavailable }
+        let url = try trustedURL(file.url)
+        if file.transport == "raw" { return StreamDescriptor(url: url, preview: false, bitrate: file.bitrate ?? 0) }
+        guard file.transport == "encraw", let key = file.key else { throw MusicError.unavailable }
+        // The key is supplied by the service for this file, never guessed or persisted.
+        let audio = try await temporaryAudio(from: url, key: key, codec: file.codec)
+        return StreamDescriptor(url: audio, preview: false, bitrate: file.bitrate ?? 0, temporary: true)
+    }
+
+    private func temporaryAudio(from url: URL, key: String, codec: String) async throws -> URL {
+        let (download, response) = try await session.download(from: url)
+        defer { try? FileManager.default.removeItem(at: download) }
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse, http.url?.scheme == "https" else { throw MusicError.invalidResponse }
+        try check(http.statusCode)
+        let attributes = try FileManager.default.attributesOfItem(atPath: download.path)
+        guard let length = attributes[.size] as? NSNumber, length.intValue > 0, length.intValue <= 48_000_000 else { throw MusicError.unavailable }
+        let suffix = codec.hasSuffix("-mp4") ? "m4a" : codec
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent("volna-audio-" + UUID().uuidString).appendingPathExtension(suffix)
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                let encrypted = try Data(contentsOf: download, options: .mappedIfSafe)
+                let decoded = try AudioCipher.decrypt(encrypted, hexKey: key)
+                try decoded.write(to: output, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            }.value
+            try Task.checkCancellation()
+            return output
+        } catch { try? FileManager.default.removeItem(at: output); throw error }
     }
 
     func lyrics(for track: Track) async throws -> LyricsDocument {

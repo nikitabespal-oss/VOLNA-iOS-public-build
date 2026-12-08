@@ -39,6 +39,7 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     private var reportedStart = false
     private var listenedSeconds = 0.0
     private var lastTick = ProcessInfo.processInfo.systemUptime
+    private var temporaryAudio: URL?
     var isPlaying: Bool { state == .playing || state == .buffering }
     var busy: Bool { state == .preparing || state == .buffering }
 
@@ -162,6 +163,7 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         clearRadio()
         preparation?.cancel(); artworkTask?.cancel(); requestID = UUID()
         player.pause(); player.replaceCurrentItem(with: nil)
+        clearTemporaryAudio()
         track = nil; position = 0; duration = 0; state = .idle; preview = false
         queue.replace([]); errorMessage = nil; resumeAfterInterruption = false
         wantsToPlay = false
@@ -174,6 +176,7 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         guard let song = queue.current else { return }
         preparation?.cancel(); artworkTask?.cancel(); clearItemNotifications(); itemObservation = nil
         player.pause(); player.replaceCurrentItem(with: nil)
+        clearTemporaryAudio()
         requestID = UUID(); let expected = requestID
         track = song; position = resumeAt; duration = song.duration; preview = false; state = .preparing; errorMessage = nil
         wantsToPlay = true
@@ -184,17 +187,30 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         updateNowPlaying(); updateCommandAvailability()
         preparation = Task { [weak self] in
             guard let self else { return }
+            let background = UIApplication.shared.beginBackgroundTask(withName: "VOLNA audio") { [weak self] in
+                Task { @MainActor in
+                    guard let self, expected == self.requestID else { return }
+                    self.preparation?.cancel()
+                    self.fail("Подготовка аудио заняла слишком долго. Нажми play, чтобы повторить.")
+                }
+            }
+            defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
             do {
                 let stream: StreamDescriptor
                 if song.id.value.hasPrefix("demo-") {
                     guard let url = Bundle.main.url(forResource: "volna-demo", withExtension: "wav") else { throw MusicError.unavailable }
                     stream = StreamDescriptor(url: url, preview: false, bitrate: 0)
                 } else { stream = try await api.stream(for: song) }
+                var installedStream = false
+                defer {
+                    if stream.temporary, !installedStream || Task.isCancelled || expected != requestID { try? FileManager.default.removeItem(at: stream.url) }
+                }
                 try Task.checkCancellation()
                 guard expected == requestID else { return }
                 try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
                 try AVAudioSession.sharedInstance().setActive(true)
                 preview = stream.preview
+                temporaryAudio = stream.temporary ? stream.url : nil
                 let item = AVPlayerItem(url: stream.url)
                 itemObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
                     Task { @MainActor in
@@ -209,6 +225,7 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
                     Task { @MainActor in guard let self, expected == self.requestID else { return }; self.recover(request: expected) }
                 })
                 player.replaceCurrentItem(with: item)
+                installedStream = true
                 if resumeAt > 0 {
                     _ = await player.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
                     try Task.checkCancellation()
@@ -315,6 +332,10 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     }
     private func fail(_ message: String) { player.pause(); state = .failed; errorMessage = message; updateNowPlaying() }
     private func clearItemNotifications() { itemNotifications.forEach(NotificationCenter.default.removeObserver); itemNotifications.removeAll() }
+    private func clearTemporaryAudio() {
+        if let temporaryAudio { try? FileManager.default.removeItem(at: temporaryAudio) }
+        temporaryAudio = nil
+    }
     private func updateNowPlaying() {
         guard let track else { return }
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
