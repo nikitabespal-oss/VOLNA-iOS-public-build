@@ -5,6 +5,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: '5.0'
+    OTHER_SWIFT_FLAGS: '-Xfrontend -warn-long-expression-type-checking=500 -Xfrontend -warn-long-function-bodies=1000'
     MARKETING_VERSION: '0.3.1'
     CURRENT_PROJECT_VERSION: '4'
     TARGETED_DEVICE_FAMILY: '1'

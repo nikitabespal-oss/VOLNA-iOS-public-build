@@ -10,8 +10,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-26-intel
-    timeout-minutes: 35
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode with iOS 26 SDK when available
@@ -30,7 +32,7 @@ jobs:
           xcodegen generate
       - name: Build iPhone application
         id: device-build
-        timeout-minutes: 10
+        timeout-minutes: 18
         working-directory: ios
         run: |
           xcodebuild -project Volna.xcodeproj -scheme Volna -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath device-build CODE_SIGNING_ALLOWED=NO build > device-build.log 2>&1 || { tail -160 device-build.log; exit 1; }
@@ -56,7 +58,7 @@ jobs:
           retention-days: 14
       - name: Build simulator tests
         id: simulator-build
-        timeout-minutes: 10
+        timeout-minutes: 18
         working-directory: ios
         run: |
           xcodebuild -project Volna.xcodeproj -scheme Volna -destination "id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath sim-build CODE_SIGNING_ALLOWED=NO build-for-testing > simulator-build.log 2>&1 || { tail -160 simulator-build.log; exit 1; }

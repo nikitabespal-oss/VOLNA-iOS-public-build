@@ -16,41 +16,7 @@ struct HomeScreen: View {
                     Spacer()
                     if model.isDemo { Text("ДЕМО").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary) }
                 }.padding(.top, 14)
-                VStack(alignment: .leading, spacing: 8) {
-                    DotWave(active: playback.isWave && playback.isPlaying, burst: waveBurst).frame(height: 250)
-                        .onTapGesture { remixWave() }
-                    HStack(alignment: .center, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text("Моя волна").font(.system(size: 37, weight: .heavy, design: .rounded)).tracking(-1.1)
-                            Text("Музыка под тебя").font(.title3).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
-                        Button {
-                            if playback.isWave { playback.toggle() }
-                            else { model.startWave() }
-                        } label: {
-                            Group {
-                                if playback.waveLoading, playback.track == nil { ProgressView().tint(.black) }
-                                else { Image(systemName: playback.isWave && playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 26)) }
-                            }.foregroundStyle(.black).frame(width: 72, height: 72).background(.white, in: Circle())
-                        }.accessibilityLabel("Моя волна").accessibilityIdentifier("start-my-wave")
-                            .disabled(playback.waveLoading && playback.track == nil)
-                    }
-                    HStack(spacing: 10) {
-                        Button { waveSettingsPresented = true } label: {
-                            Label("Настроить", systemImage: "slider.horizontal.3").font(.system(size: 14, weight: .medium))
-                                .padding(.horizontal, 17).padding(.vertical, 12).glassSurface(radius: 24)
-                        }.accessibilityIdentifier("wave-settings")
-                        Button { remixWave() } label: {
-                            Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 17)).frame(width: 44, height: 44).glassSurface(radius: 24)
-                        }.accessibilityLabel("Встряхнуть волну").accessibilityIdentifier("remix-wave")
-                        Spacer()
-                    }.buttonStyle(.plain).padding(.top, 16)
-                    if shakeEnabled { Text("Встряхни iPhone — услышь новое").font(.caption).foregroundStyle(.secondary).padding(.top, 5) }
-                    if let error = playback.errorMessage, playback.isWave || playback.track == nil {
-                        Text(error).font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
-                    }
-                }
+                waveHero
                 if model.account == nil, !model.isDemo {
                     VStack(alignment: .leading, spacing: 14) {
                         Text("Твоя музыка. Твой ритм.").font(.title3.bold())
@@ -126,6 +92,43 @@ struct HomeScreen: View {
         .onReceive(shake.events) { _ in remixWave() }
         .sensoryFeedback(.impact(weight: .medium), trigger: waveBurst)
         .navigationBarTitleDisplayMode(.inline)
+    }
+    private var waveHero: some View {
+                VStack(alignment: .leading, spacing: 8) {
+                    DotWave(active: playback.isWave && playback.isPlaying, burst: waveBurst).frame(height: 250)
+                        .onTapGesture { remixWave() }
+                    HStack(alignment: .center, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text("Моя волна").font(.system(size: 37, weight: .heavy, design: .rounded)).tracking(-1.1)
+                            Text("Музыка под тебя").font(.title3).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Button {
+                            if playback.isWave { playback.toggle() }
+                            else { model.startWave() }
+                        } label: {
+                            Group {
+                                if playback.waveLoading, playback.track == nil { ProgressView().tint(.black) }
+                                else { Image(systemName: playback.isWave && playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 26)) }
+                            }.foregroundStyle(.black).frame(width: 72, height: 72).background(.white, in: Circle())
+                        }.accessibilityLabel("Моя волна").accessibilityIdentifier("start-my-wave")
+                            .disabled(playback.waveLoading && playback.track == nil)
+                    }
+                    HStack(spacing: 10) {
+                        Button { waveSettingsPresented = true } label: {
+                            Label("Настроить", systemImage: "slider.horizontal.3").font(.system(size: 14, weight: .medium))
+                                .padding(.horizontal, 17).padding(.vertical, 12).glassSurface(radius: 24)
+                        }.accessibilityIdentifier("wave-settings")
+                        Button { remixWave() } label: {
+                            Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 17)).frame(width: 44, height: 44).glassSurface(radius: 24)
+                        }.accessibilityLabel("Встряхнуть волну").accessibilityIdentifier("remix-wave")
+                        Spacer()
+                    }.buttonStyle(.plain).padding(.top, 16)
+                    if shakeEnabled { Text("Встряхни iPhone — услышь новое").font(.caption).foregroundStyle(.secondary).padding(.top, 5) }
+                    if let error = playback.errorMessage, playback.isWave || playback.track == nil {
+                        Text(error).font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
+                    }
+                }
     }
     private func remixWave() {
         guard !playback.waveLoading else { return }

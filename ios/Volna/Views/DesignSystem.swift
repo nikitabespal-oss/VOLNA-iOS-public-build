@@ -158,7 +158,8 @@ struct DotWave: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: active ? 1.0 / 60 : 1.0 / 30, paused: reduceMotion)) { timeline in
             Canvas { context, size in
-                let phase = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate * 0.65
+                let width = Double(size.width), height = Double(size.height)
+                let phase: Double = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate * 0.65
                 let breath = 1 + sin(phase * 1.6) * (active ? 0.065 : 0.025)
                 for row in 0..<43 {
                     for column in 0..<57 {
@@ -174,8 +175,8 @@ struct DotWave: View {
                         guard intensity > 0.01 else { continue }
                         let depth = sin(u * 3 + v * 2 + phase) * 0.5 + 0.5
                         let diameter = 0.7 + intensity * (2.7 + depth * 1.0)
-                        let pointX = (x + 1) / 2 * (size.width - 12) + 6
-                        let pointY = (y + 1) / 2 * (size.height - 12) + 6
+                        let pointX: Double = (x + 1) / 2 * (width - 12) + 6
+                        let pointY: Double = (y + 1) / 2 * (height - 12) + 6
                         let rect = CGRect(x: pointX - diameter / 2, y: pointY - diameter / 2, width: diameter, height: diameter)
                         context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(intensity)))
                     }

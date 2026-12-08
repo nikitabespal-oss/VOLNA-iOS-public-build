@@ -18,6 +18,30 @@ struct WaveSettingsScreen: View {
                     }.tint(.white)
                     Text("Встряхни iPhone на главной — волна подберёт новые треки с твоими настройками.")
                         .font(.footnote).foregroundStyle(.secondary).padding(.top, -16)
+                    optionSections
+                    genreSection
+                    if model.waveOptionsLoading { ProgressView("Загружаем настройки…").frame(maxWidth: .infinity) }
+                    if let error = model.waveOptionsError {
+                        Text(error).font(.footnote).foregroundStyle(.secondary)
+                        Button("Повторить загрузку") { Task { await model.loadWaveOptions() } }
+                    }
+                    Button("Сбросить настройки") { draft = WavePreferences() }.foregroundStyle(.secondary)
+                }.padding(22).padding(.bottom, 20)
+            }.scrollDismissesKeyboard(.interactively)
+                .background(.black).navigationTitle("Настроить волну").navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Применить") { model.applyWavePreferences(draft); dismiss() }.bold()
+                    }
+                }
+        }
+        .task {
+            if !initialized { draft = model.wavePreferences; initialized = true }
+            await model.loadWaveOptions()
+        }
+    }
+    @ViewBuilder private var optionSections: some View {
                     if let restrictions = model.waveCatalog.settings?.settingRestrictions {
                         ForEach(["diversity", "moodEnergy", "language"], id: \.self) { key in
                             if let group = restrictions[key], let options = group.possibleValues, !options.isEmpty {
@@ -35,6 +59,8 @@ struct WaveSettingsScreen: View {
                             }
                         }
                     }
+    }
+    private var genreSection: some View {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
                             Text("Жанры").font(.title3.bold())
@@ -58,26 +84,6 @@ struct WaveSettingsScreen: View {
                                 .font(.subheadline).padding(.top, 5)
                         }
                     }
-                    if model.waveOptionsLoading { ProgressView("Загружаем настройки…").frame(maxWidth: .infinity) }
-                    if let error = model.waveOptionsError {
-                        Text(error).font(.footnote).foregroundStyle(.secondary)
-                        Button("Повторить загрузку") { Task { await model.loadWaveOptions() } }
-                    }
-                    Button("Сбросить настройки") { draft = WavePreferences() }.foregroundStyle(.secondary)
-                }.padding(22).padding(.bottom, 20)
-            }.scrollDismissesKeyboard(.interactively)
-                .background(.black).navigationTitle("Настроить волну").navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Применить") { model.applyWavePreferences(draft); dismiss() }.bold()
-                    }
-                }
-        }
-        .task {
-            if !initialized { draft = model.wavePreferences; initialized = true }
-            await model.loadWaveOptions()
-        }
     }
     private var visibleGenres: [WaveStation] {
         let genres = model.waveCatalog.genres
