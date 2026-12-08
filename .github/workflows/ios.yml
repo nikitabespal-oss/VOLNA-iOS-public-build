@@ -23,7 +23,6 @@ jobs:
           xcodebuild -version
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,re,sys; d=json.load(sys.stdin); runtimes=sorted(d["devices"].items(),key=lambda item:tuple(map(int,re.findall(r"\d+",item[0]))),reverse=True); print(next(x["udid"] for runtime,values in runtimes if ".iOS-" in runtime for x in values if "iPhone" in x["name"] and x.get("isAvailable")))')
           echo "SIMULATOR_ID=$DEVICE" >> "$GITHUB_ENV"
-          xcrun simctl boot "$DEVICE" || true
       - name: Generate project
         run: |
           test -f ios/Volna/Assets.xcassets/AppIcon.appiconset/AppIcon.png
@@ -56,6 +55,8 @@ jobs:
             output/*.ipa
             output/*.txt
           retention-days: 14
+      - name: Start iPhone simulator after publishing IPA
+        run: xcrun simctl boot "$SIMULATOR_ID" || true
       - name: Build simulator tests
         id: simulator-build
         timeout-minutes: 18
