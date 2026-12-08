@@ -1,0 +1,36 @@
+import SwiftUI
+
+@main struct VolnaApp: App {
+    @StateObject private var model = AppModel()
+    @State private var bootstrapped = false
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(model)
+                .environmentObject(model.playback)
+                .preferredColorScheme(.dark)
+                .tint(.white)
+                .task {
+                    guard !bootstrapped else { return }
+                    bootstrapped = true
+                    let args = ProcessInfo.processInfo.arguments
+                    if args.contains("--demo") {
+                        model.enterDemo()
+                        if let index = args.firstIndex(of: "--screen"), args.indices.contains(index + 1), ["player", "lyrics"].contains(args[index + 1]) {
+                            model.play(Demo.tracks)
+                            // The zoom source must be in the window before presentation.
+                            try? await Task.sleep(nanoseconds: 600_000_000)
+                            guard !Task.isCancelled else { return }
+                            model.playerPresented = true
+                            if args[index + 1] == "lyrics" {
+                                try? await Task.sleep(nanoseconds: 600_000_000)
+                                model.lyricsPresented = true
+                            }
+                        } else if args.contains("--mini") {
+                            model.play(Demo.tracks); model.playback.pause()
+                        }
+                    } else { await model.restore() }
+                }
+        }
+    }
+}

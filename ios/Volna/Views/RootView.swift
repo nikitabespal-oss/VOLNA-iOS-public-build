@@ -1,0 +1,130 @@
+import SwiftUI
+
+struct RootView: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var playback: PlaybackService
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var transition
+    @StateObject private var dock = BottomDockState()
+    @State private var tab = 0
+    @State private var keyboardVisible = false
+    @State private var settingsPresented = false
+    var body: some View {
+        ZStack {
+            Color(red: 0.025, green: 0.025, blue: 0.03).ignoresSafeArea()
+            NavigationStack {
+                Group {
+                    switch tab {
+                    case 1: SearchScreen()
+                    case 2: LibraryScreen()
+                    default: HomeScreen()
+                    }
+                }
+                .background(Color.clear)
+                .toolbarBackground(.hidden, for: .navigationBar)
+                .toolbar(dock.detailPresented ? .visible : .hidden, for: .navigationBar)
+                .musicDestinations()
+            }
+            .id(tab)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !keyboardVisible {
+                VStack(spacing: 10) {
+                    if let song = playback.track { miniPlayer(song) }
+                    if dock.showsNavigation {
+                        HStack(spacing: 4) {
+                            tabButton(0, "Главная", "house")
+                            tabButton(2, "Медиатека", "folder")
+                            tabButton(1, "Поиск", "magnifyingglass")
+                            Button { settingsPresented = true } label: {
+                                Text(profileInitial).font(.system(size: 13, weight: .semibold))
+                                    .frame(width: 28, height: 28).background(Color(red: 0.94, green: 0.29, blue: 0.32), in: Circle())
+                                    .frame(maxWidth: .infinity).frame(height: 44)
+                            }.buttonStyle(.plain).accessibilityLabel("Профиль и настройки")
+                        }.padding(7).glassSurface(radius: 32)
+                            .accessibilityElement(children: .contain).accessibilityIdentifier("bottom-navigation")
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .padding(.horizontal, 18).padding(.bottom, 6)
+            }
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: playback.track != nil)
+        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.92), value: dock.showsNavigation)
+        .environmentObject(dock)
+        .onChange(of: tab) { _, _ in dock.resetScroll() }
+        .sheet(isPresented: $model.loginPresented, onDismiss: model.cancelLogin) { LoginScreen().presentationDetents([.large]).presentationDragIndicator(.visible) }
+        .sheet(isPresented: $settingsPresented) { SettingsScreen().presentationDragIndicator(.visible) }
+        .fullScreenCover(isPresented: $model.playerPresented) {
+            if #available(iOS 18.0, *) {
+                PlayerScreen().environmentObject(dock).navigationTransition(.zoom(sourceID: "player-cover", in: transition))
+            } else { PlayerScreen().environmentObject(dock) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
+        .onAppear {
+            let args = ProcessInfo.processInfo.arguments
+            if let index = args.firstIndex(of: "--screen"), args.indices.contains(index + 1) {
+                switch args[index + 1] {
+                case "search": tab = 1
+                case "library": tab = 2
+                default: break
+                }
+            }
+        }
+        .alert("VOLNA", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
+            Button("Понятно", role: .cancel) { model.message = nil }
+        } message: { Text(model.message ?? "") }
+    }
+    private func tabButton(_ index: Int, _ title: String, _ symbol: String) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { tab = index }
+        } label: {
+            Image(systemName: tab == index && symbol != "magnifyingglass" ? symbol + ".fill" : symbol)
+            .font(.system(size: 23, weight: tab == index ? .semibold : .regular))
+            .foregroundStyle(tab == index ? .white : .white.opacity(0.5))
+            .frame(maxWidth: .infinity).frame(height: 44)
+            .background {
+                if tab == index { Capsule().fill(.white.opacity(0.10)).matchedGeometryEffect(id: "selected-tab", in: transition) }
+            }.contentShape(Capsule())
+        }.buttonStyle(.plain).accessibilityLabel(title).accessibilityAddTraits(tab == index ? [.isSelected] : [])
+    }
+    private var profileInitial: String {
+        let name = model.account?.account.displayName ?? "V"
+        return String(name.prefix(1)).uppercased()
+    }
+    private func miniPlayer(_ song: Track) -> some View {
+        HStack(spacing: 11) {
+            Button { model.playerPresented = true } label: {
+                HStack(spacing: 11) {
+                    artworkSource(song).frame(width: 46, height: 46)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(song.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                        Text(playback.preview ? "Фрагмент · \(song.artistName)" : song.artistName).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Открыть плеер: \(song.title)").accessibilityIdentifier("mini-player-open")
+            Button { Task { await model.toggleLike(song) } } label: {
+                Image(systemName: model.likedIDs.contains(song.id.value) ? "heart.fill" : "plus").font(.system(size: 20)).frame(width: 40, height: 44)
+            }.buttonStyle(.plain).accessibilityLabel("Мне нравится")
+            Button(action: playback.toggle) {
+                Group { if playback.busy { ProgressView() } else { Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 21)) } }
+                    .frame(width: 42, height: 44)
+            }.buttonStyle(.plain).accessibilityLabel(playback.isPlaying ? "Пауза" : "Воспроизвести").accessibilityIdentifier("mini-player-play")
+        }.padding(10).glassSurface(radius: 34)
+            .highPriorityGesture(DragGesture(minimumDistance: 18).onEnded { value in
+                switch TrackSwipe.intent(horizontal: Double(value.translation.width), vertical: Double(value.translation.height)) {
+                case .next: playback.swipe(.next)
+                case .previous: playback.swipe(.previous)
+                case nil: break
+                }
+            })
+            .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: song.id)
+    }
+    @ViewBuilder private func artworkSource(_ song: Track) -> some View {
+        if #available(iOS 18.0, *) {
+            ArtworkView(url: song.artworkURL, seed: song.id.value, radius: 23).matchedTransitionSource(id: "player-cover", in: transition)
+        } else { ArtworkView(url: song.artworkURL, seed: song.id.value, radius: 23) }
+    }
+}

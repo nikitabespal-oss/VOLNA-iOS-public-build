@@ -1,0 +1,97 @@
+name: VOLNA iPhone IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: volna-ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode with iOS 26 SDK when available
+        run: |
+          XCODE=$(python3 -c 'from pathlib import Path; p=sorted(Path("/Applications").glob("Xcode_26*.app")); print(p[-1] if p else "/Applications/Xcode.app")')
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,re,sys; d=json.load(sys.stdin); runtimes=sorted(d["devices"].items(),key=lambda item:tuple(map(int,re.findall(r"\d+",item[0]))),reverse=True); print(next(x["udid"] for runtime,values in runtimes if ".iOS-" in runtime for x in values if "iPhone" in x["name"] and x.get("isAvailable")))')
+          echo "SIMULATOR_ID=$DEVICE" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEVICE" || true
+      - name: Generate project
+        run: |
+          swift scripts/make_icon.swift
+          brew install xcodegen
+          cd ios
+          xcodegen generate
+      - name: Build iPhone application
+        id: device-build
+        timeout-minutes: 10
+        working-directory: ios
+        run: |
+          xcodebuild -project Volna.xcodeproj -scheme Volna -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath device-build CODE_SIGNING_ALLOWED=NO build > device-build.log 2>&1 || { tail -160 device-build.log; exit 1; }
+      - name: Build simulator tests
+        id: simulator-build
+        timeout-minutes: 10
+        working-directory: ios
+        run: |
+          xcodebuild -project Volna.xcodeproj -scheme Volna -destination "id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath sim-build CODE_SIGNING_ALLOWED=NO build-for-testing > simulator-build.log 2>&1 || { tail -160 simulator-build.log; exit 1; }
+      - name: Test native app on iPhone simulator
+        timeout-minutes: 12
+        working-directory: ios
+        run: |
+          xcrun simctl boot "$SIMULATOR_ID" || true
+          python3 -c 'import os,subprocess; subprocess.run(["xcrun","simctl","bootstatus",os.environ["SIMULATOR_ID"],"-b"],check=True,timeout=300)'
+          xcodebuild -project Volna.xcodeproj -scheme Volna -destination "id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath sim-build CODE_SIGNING_ALLOWED=NO test-without-building > simulator-tests.log 2>&1 || { tail -160 simulator-tests.log; exit 1; }
+      - name: Capture actual screens
+        timeout-minutes: 5
+        if: always() && steps.simulator-build.outcome == 'success'
+        run: |
+          mkdir -p output
+          xcrun simctl status_bar "$SIMULATOR_ID" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState charged --batteryLevel 100
+          xcrun simctl ui "$SIMULATOR_ID" appearance dark
+          for SCREEN in home search library player lyrics; do
+            xcrun simctl launch --terminate-running-process "$SIMULATOR_ID" com.bespal.volna --demo --mini --screen "$SCREEN"
+            sleep 3
+            xcrun simctl io "$SIMULATOR_ID" screenshot "output/VOLNA-$SCREEN.png"
+          done
+      - name: Package IPA for signing with your certificate
+        id: package
+        if: always() && steps.device-build.outcome == 'success'
+        run: |
+          APP=ios/device-build/Build/Products/Release-iphoneos/Volna.app
+          test -f "$APP/Volna"
+          codesign --force --sign - --timestamp=none "$APP"
+          mkdir -p output/Payload
+          cp -R "$APP" output/Payload/
+          cd output
+          zip -qry VOLNA-0.2.0-unsigned.ipa Payload
+          shasum -a 256 VOLNA-0.2.0-unsigned.ipa > VOLNA-SHA256.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: VOLNA-build-logs
+          path: |
+            ios/simulator-tests.log
+            ios/simulator-build.log
+            ios/device-build.log
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.package.outcome == 'success'
+        with:
+          name: VOLNA-IPA-and-screenshots
+          path: |
+            output/*.ipa
+            output/*.txt
+            output/*.png
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: VOLNA-test-diagnostics
+          path: ios/sim-build/Logs/Test/*.xcresult
+          retention-days: 3

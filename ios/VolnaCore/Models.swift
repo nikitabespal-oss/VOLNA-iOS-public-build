@@ -1,0 +1,121 @@
+import Foundation
+
+public struct MusicID: Codable, Hashable, Sendable, CustomStringConvertible {
+    public let value: String
+    public var description: String { value }
+    public init(_ value: String) { self.value = value }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let string = try? container.decode(String.self) { value = string }
+        else { value = String(try container.decode(Int64.self)) }
+    }
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(value)
+    }
+}
+
+public struct Artist: Codable, Identifiable, Hashable, Sendable {
+    public let id: MusicID
+    public let name: String
+    public var cover: ArtistCover?
+    public var description: ArtistDescription?
+    public init(id: String, name: String) {
+        self.id = MusicID(id); self.name = name
+    }
+    public var artworkURL: URL? { Artwork.url(cover?.uri) }
+}
+
+public struct ArtistCover: Codable, Hashable, Sendable { public let uri: String? }
+public struct ArtistDescription: Codable, Hashable, Sendable { public let text: String? }
+
+public struct Album: Codable, Identifiable, Hashable, Sendable {
+    public let id: MusicID
+    public let title: String
+    public let coverUri: String?
+    public let artists: [Artist]?
+    public let year: Int?
+    public let type: String?
+    public var volumes: [[Track]]?
+    public var artworkURL: URL? { Artwork.url(coverUri) }
+}
+
+public struct Track: Codable, Identifiable, Hashable, Sendable {
+    public let id: MusicID
+    public let title: String
+    public let artists: [Artist]?
+    public let albums: [Album]?
+    public let durationMs: Double?
+    public let coverUri: String?
+    public let contentWarning: String?
+    public let available: Bool?
+    public var artistName: String { (artists ?? []).map(\.name).joined(separator: ", ") }
+    public var duration: Double { (durationMs ?? 0) / 1000 }
+    public var artworkURL: URL? { Artwork.url(coverUri ?? albums?.first?.coverUri) }
+    public var playbackID: String {
+        if let album = albums?.first { return "\(id.value):\(album.id.value)" }
+        return id.value
+    }
+    public init(id: String, title: String, artist: String, duration: Double = 180, coverUri: String? = nil) {
+        self.id = MusicID(id); self.title = title
+        artists = [Artist(id: "demo-artist", name: artist)]
+        albums = nil; durationMs = duration * 1000
+        self.coverUri = coverUri; contentWarning = nil; available = true
+    }
+}
+
+public struct Playlist: Codable, Identifiable, Sendable {
+    public var id: String { "\(owner.uid.value):\(kind.value)" }
+    public let kind: MusicID
+    public let title: String
+    public let trackCount: Int?
+    public let owner: Owner
+    public let cover: Cover?
+    public let tracks: [PlaylistItem]?
+    public var artworkURL: URL? { Artwork.url(cover?.uri ?? cover?.itemsUri?.first) }
+    public struct Owner: Codable, Sendable { public let uid: MusicID; public let name: String? }
+    public struct Cover: Codable, Sendable { public let uri: String?; public let itemsUri: [String]? }
+}
+
+public struct PlaylistItem: Codable, Sendable {
+    public let id: MusicID?
+    public let albumId: MusicID?
+    public let track: Track?
+    public var playbackID: String? {
+        guard let id else { return nil }
+        return albumId.map { "\(id):\($0)" } ?? id.value
+    }
+}
+
+public struct SearchPage: Sendable {
+    public var tracks: [Track] = []
+    public var artists: [Artist] = []
+    public var albums: [Album] = []
+    public var playlists: [Playlist] = []
+    public var hasMore = false
+    public init() {}
+}
+
+public enum Artwork {
+    public static func url(_ uri: String?, size: Int = 600) -> URL? {
+        guard let uri, !uri.isEmpty else { return nil }
+        let path = uri.replacingOccurrences(of: "%%", with: "\(size)x\(size)")
+        let raw = path.hasPrefix("https://") ? path : "https://" + path.replacingOccurrences(of: "http://", with: "")
+        guard let url = URL(string: raw), url.scheme == "https" else { return nil }
+        return url
+    }
+}
+
+public enum MusicLink: Equatable, Sendable {
+    case track(String), album(String), artist(String), playlist(owner: String, kind: String)
+    public init?(url: URL) {
+        guard let host = url.host?.lowercased(), ["music.yandex.ru", "music.yandex.com", "music.yandex.kz", "music.yandex.by"].contains(host) else { return nil }
+        let p = url.pathComponents.filter { $0 != "/" }
+        if p.count == 4, p[0] == "album", p[2] == "track" { self = .track(p[3]) }
+        else if p.count == 2, p[0] == "track" { self = .track(p[1]) }
+        else if p.count == 2, p[0] == "album" { self = .album(p[1]) }
+        else if p.count == 2, p[0] == "artist" { self = .artist(p[1]) }
+        else if p.count == 4, p[0] == "users", p[2] == "playlists" { self = .playlist(owner: p[1], kind: p[3]) }
+        else { return nil }
+    }
+}

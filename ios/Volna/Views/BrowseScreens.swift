@@ -1,0 +1,295 @@
+import SwiftUI
+
+struct HomeScreen: View {
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        TrackingScrollView {
+            VStack(alignment: .leading, spacing: 30) {
+                HStack {
+                    VolnaMark().frame(width: 32, height: 34)
+                    Spacer()
+                    if model.isDemo { Text("ДЕМО").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary) }
+                }.padding(.top, 14)
+                VStack(alignment: .leading, spacing: 8) {
+                    DotWave().frame(height: 230)
+                    HStack(alignment: .center, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text("Треки, чтобы\nвыдохнуть").font(.system(size: 34, weight: .heavy, design: .rounded)).tracking(-1.1)
+                            Text("Твой вкус").font(.title3).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Button {
+                            if !model.likedTracks.isEmpty { model.play(model.likedTracks.shuffled()) }
+                            else if model.account != nil { model.message = "Добавь любимые треки через поиск — они появятся здесь." }
+                            else { model.loginPresented = true }
+                        } label: {
+                            Image(systemName: "play.fill").font(.system(size: 26)).foregroundStyle(.black)
+                                .frame(width: 72, height: 72).background(.white, in: Circle())
+                        }.accessibilityLabel("Слушать любимые треки вперемешку").disabled(model.libraryLoading)
+                    }
+                }
+                if model.account == nil, !model.isDemo {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("Твоя музыка. Твой ритм.").font(.title3.bold())
+                        Text("Войди в Яндекс, чтобы увидеть любимое. Поиск можно открыть и без входа.").font(.subheadline).foregroundStyle(.secondary)
+                        Button("Войти через Яндекс") { model.loginPresented = true }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+                        Button("Посмотреть интерфейс") { model.enterDemo() }.font(.subheadline).foregroundStyle(.secondary)
+                    }.padding(22).glassSurface(radius: 25)
+                }
+                if !model.recent.isEmpty {
+                    VStack(alignment: .leading, spacing: 15) {
+                        Text("Недавнее").font(.title2.bold())
+                        ForEach(Array(model.recent.prefix(4).enumerated()), id: \.offset) { index, track in
+                            TrackRow(track: track) { model.play(model.recent, at: index) }
+                        }
+                    }
+                }
+                if !model.likedTracks.isEmpty {
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack {
+                            Text("На повторе").font(.title2.bold())
+                            Spacer()
+                            NavigationLink(value: MusicRoute.likes) { Image(systemName: "chevron.right").foregroundStyle(.secondary) }
+                        }
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .top, spacing: 15) {
+                                ForEach(Array(model.likedTracks.prefix(8).enumerated()), id: \.offset) { index, track in
+                                    Button { model.play(model.likedTracks, at: index) } label: {
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            ArtworkView(url: track.artworkURL, seed: track.id.value).frame(width: 155, height: 155)
+                                            Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                            Text(track.artistName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        }.frame(width: 155, alignment: .leading)
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                }
+                if model.libraryLoading { ProgressView().frame(maxWidth: .infinity) }
+                if let error = model.libraryError {
+                    Text(error).font(.subheadline).foregroundStyle(.secondary)
+                    Button("Повторить загрузку") { Task { await model.loadLibrary() } }
+                }
+                if model.isDemo { Text("Демонстрационные композиции и короткий синтезированный звук. Для своей музыки войди в Яндекс.").font(.caption).foregroundStyle(.secondary) }
+            }.pagePadding().padding(.bottom, 25)
+        }.refreshable { await model.loadLibrary() }.navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private enum SearchFilter: String, CaseIterable {
+    case all, track, album, artist, playlist
+    var title: String {
+        switch self { case .all: return "Всё"; case .track: return "Треки"; case .album: return "Альбомы"; case .artist: return "Артисты"; case .playlist: return "Плейлисты" }
+    }
+}
+
+struct SearchScreen: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var query = ""
+    @State private var filter = SearchFilter.all
+    @State private var result = SearchPage()
+    @State private var loading = false
+    @State private var error: String?
+    @State private var page = 0
+    @State private var requestID = UUID()
+    @State private var linkRoute: MusicRoute?
+    @FocusState private var focused: Bool
+    var body: some View {
+        TrackingScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(spacing: 12) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Поиск", text: $query).focused($focused)
+                        .autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search)
+                        .onSubmit { focused = false; model.rememberSearch(query) }
+                        .accessibilityIdentifier("search-field")
+                    if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.accessibilityLabel("Очистить поиск") }
+                }.padding(.horizontal, 18).padding(.vertical, 16).glassSurface(radius: 30).padding(.top, 14)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(SearchFilter.allCases, id: \.self) { item in
+                            Button { filter = item } label: {
+                                Text(item.title).font(.subheadline.weight(.medium)).padding(.horizontal, 18).padding(.vertical, 12)
+                                    .foregroundStyle(item == filter ? .black : .white)
+                                    .background(item == filter ? .white : .white.opacity(0.07), in: Capsule())
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+                if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    HStack {
+                        Text("Недавнее").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Очистить") { model.searchHistory = []; UserDefaults.standard.removeObject(forKey: "searchHistory") }.font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(model.searchHistory, id: \.self) { text in
+                        Button { query = text; focused = false } label: {
+                            HStack { Image(systemName: "clock"); Text(text); Spacer(); Image(systemName: "arrow.up.left") }.foregroundStyle(.secondary).padding(.vertical, 7)
+                        }
+                    }
+                    if model.searchHistory.isEmpty { StatusCard(title: "Найди своё звучание", icon: "sparkle.magnifyingglass", detail: "Поиск по каталогу Яндекс Музыки") }
+                } else if loading, page == 0 { ProgressView("Ищем музыку…").frame(maxWidth: .infinity).padding(40) }
+                else if let error { StatusCard(title: "Не получилось загрузить", icon: "wifi.exclamationmark", detail: error) }
+                else {
+                    if !result.artists.isEmpty {
+                        Text("Артисты").font(.title2.bold())
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(alignment: .top, spacing: 18) {
+                                ForEach(result.artists) { artist in
+                                    NavigationLink(value: MusicRoute.artist(artist.id.value)) {
+                                        VStack(spacing: 9) {
+                                            ArtworkView(url: artist.artworkURL, seed: artist.id.value, radius: 65).frame(width: 120, height: 120)
+                                            Text(artist.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                        }.frame(width: 120)
+                                    }.buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    if !result.tracks.isEmpty {
+                        Text("Треки").font(.title2.bold())
+                        LazyVStack(spacing: 6) {
+                            ForEach(Array(result.tracks.enumerated()), id: \.offset) { index, song in
+                                TrackRow(track: song) { focused = false; model.rememberSearch(query); model.play(result.tracks, at: index) }
+                            }
+                        }
+                        if result.hasMore { Button { Task { await search(more: true) } } label: { HStack { if loading { ProgressView() }; Text("Показать ещё") }.frame(maxWidth: .infinity).padding() }.disabled(loading) }
+                    }
+                    if !result.albums.isEmpty {
+                        Text("Альбомы").font(.title2.bold())
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 20) {
+                            ForEach(result.albums) { album in AlbumTile(album: album) }
+                        }
+                    }
+                    if !result.playlists.isEmpty {
+                        Text("Плейлисты").font(.title2.bold())
+                        ForEach(result.playlists) { playlist in PlaylistLink(playlist: playlist) }
+                    }
+                    if result.tracks.isEmpty, result.artists.isEmpty, result.albums.isEmpty, result.playlists.isEmpty {
+                        StatusCard(title: "Ничего не найдено", icon: "magnifyingglass", detail: "Попробуй другое название или исполнителя")
+                    }
+                }
+            }.pagePadding().padding(.bottom, 25)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .task(id: query + "|" + filter.rawValue) { await search() }
+        .navigationDestination(item: $linkRoute) { route in
+            switch route {
+            case .artist(let id): ArtistScreen(id: id)
+            case .album(let id): CollectionScreen(source: .album(id))
+            case .playlist(let user, let kind): CollectionScreen(source: .playlist(user: user, kind: kind))
+            case .likes: CollectionScreen(source: .likes)
+            }
+        }
+    }
+    private func search(more: Bool = false) async {
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let expected = UUID(); requestID = expected
+        if !more { result = SearchPage(); page = 0 }
+        error = nil
+        guard !text.isEmpty else { loading = false; return }
+        loading = true
+        defer { if expected == requestID { loading = false } }
+        do {
+            if !more { try await Task.sleep(nanoseconds: 350_000_000) }
+            try Task.checkCancellation()
+            if model.isDemo {
+                result.tracks = Demo.tracks.filter { text.isEmpty || $0.title.localizedCaseInsensitiveContains(text) || $0.artistName.localizedCaseInsensitiveContains(text) }
+                return
+            }
+            if let url = URL(string: text), let link = MusicLink(url: url) {
+                switch link {
+                case .track(let id): result.tracks = try await model.api.tracks([id])
+                case .artist(let id): linkRoute = .artist(id)
+                case .album(let id): linkRoute = .album(id)
+                case .playlist(let user, let kind): linkRoute = .playlist(user: user, kind: kind)
+                }
+                return
+            }
+            let nextPage = more ? page + 1 : 0
+            let response = try await model.api.search(text, type: filter.rawValue, page: nextPage)
+            try Task.checkCancellation()
+            guard expected == requestID else { return }
+            if more { result.tracks += response.tracks; result.hasMore = response.hasMore }
+            else { result = response }
+            page = nextPage
+        } catch is CancellationError {} catch {
+            if expected == requestID { self.error = error.localizedDescription }
+        }
+    }
+}
+
+struct LibraryScreen: View {
+    @EnvironmentObject private var model: AppModel
+    var body: some View {
+        TrackingScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                Text("Медиатека").font(.largeTitle.bold()).padding(.top, 12)
+                if model.account == nil, !model.isDemo {
+                    StatusCard(title: "Всё любимое — здесь", icon: "heart", detail: "Войди в Яндекс, чтобы открыть свою коллекцию")
+                    Button("Войти через Яндекс") { model.loginPresented = true }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black).frame(maxWidth: .infinity)
+                } else {
+                    NavigationLink(value: MusicRoute.likes) {
+                        HStack(spacing: 18) {
+                            Image(systemName: "heart.fill").font(.system(size: 30, weight: .light)).frame(width: 55, height: 60)
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Мне нравится").font(.title3.bold())
+                                Text("\(model.likedIDs.count) треков").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }.padding(20).glassSurface(radius: 25)
+                    }.buttonStyle(.plain)
+                    if model.libraryLoading { ProgressView().frame(maxWidth: .infinity) }
+                    if let error = model.libraryError { StatusCard(title: "Коллекция не загрузилась", icon: "wifi.exclamationmark", detail: error) }
+                    Text("Мои плейлисты").font(.title2.bold())
+                    ForEach(model.playlists) { playlist in PlaylistLink(playlist: playlist) }
+                    if model.playlists.isEmpty, !model.libraryLoading {
+                        Text(model.isDemo ? "Демо показывает оформление. Твои плейлисты появятся после входа." : "У тебя пока нет плейлистов.").foregroundStyle(.secondary).font(.subheadline)
+                    }
+                    if model.isDemo {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 18) {
+                            ForEach(Demo.tracks) { song in
+                                Button { model.play(Demo.tracks, at: Demo.tracks.firstIndex(of: song) ?? 0) } label: {
+                                    VStack(alignment: .leading, spacing: 9) {
+                                        ArtworkView(url: nil, seed: song.id.value).aspectRatio(1, contentMode: .fit)
+                                        Text(song.title).font(.subheadline.bold())
+                                    }
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+            }.pagePadding().padding(.bottom, 25)
+        }.refreshable { await model.loadLibrary() }
+    }
+}
+
+struct AlbumTile: View {
+    let album: Album
+    var body: some View {
+        NavigationLink(value: MusicRoute.album(album.id.value)) {
+            VStack(alignment: .leading, spacing: 8) {
+                ArtworkView(url: album.artworkURL, seed: album.id.value).aspectRatio(1, contentMode: .fit)
+                Text(album.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                Text(album.year.map(String.init) ?? album.artists?.first?.name ?? "Альбом").font(.caption).foregroundStyle(.secondary)
+            }
+        }.buttonStyle(.plain)
+    }
+}
+
+struct PlaylistLink: View {
+    let playlist: Playlist
+    var body: some View {
+        NavigationLink(value: MusicRoute.playlist(user: playlist.owner.uid.value, kind: playlist.kind.value)) {
+            HStack(spacing: 15) {
+                ArtworkView(url: playlist.artworkURL, seed: playlist.id, radius: 13).frame(width: 64, height: 64)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(playlist.title).font(.headline).lineLimit(2)
+                    Text("\(playlist.trackCount ?? 0) треков").font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+        }.buttonStyle(.plain)
+    }
+}
