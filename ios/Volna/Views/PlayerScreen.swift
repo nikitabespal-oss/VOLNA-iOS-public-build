@@ -39,7 +39,10 @@ struct PlayerScreen: View {
                             Color.clear.frame(height: 12)
                             lowerActions(song).frame(height: 46)
                             if let error = playback.errorMessage {
-                                Text(error).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.top, 14)
+                                HStack(alignment: .top, spacing: 12) {
+                                    Text(error).font(.caption).foregroundStyle(.secondary)
+                                    Button("Повторить") { playback.retryCurrent() }.font(.caption.bold())
+                                }.padding(.top, 14)
                             }
                         }
                         .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 10)
@@ -87,7 +90,7 @@ struct PlayerScreen: View {
                 if let song = playback.track, !song.creditedArtists.isEmpty {
                     Button(song.creditedArtists.count > 1 ? "Исполнители" : "Исполнитель", systemImage: "person.2") { openArtists(song) }
                 }
-                Button("Переподключить поток", systemImage: "arrow.clockwise") { playback.select(playback.queue.index) }
+                Button("Переподключить поток", systemImage: "arrow.clockwise") { playback.retryCurrent() }
             } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20)).frame(width: 44, height: 44) }
             .accessibilityLabel("Действия с треком")
         }.buttonStyle(.plain)

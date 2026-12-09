@@ -78,9 +78,9 @@ final class VolnaUITests: XCTestCase {
         app.buttons["Тема, цвет и шрифт"].tap()
         let glass = app.switches["glass-toggle"]
         XCTAssertTrue(glass.waitForExistence(timeout: 5))
-        let original = glass.value as? String
-        glass.tap()
-        XCTAssertNotEqual(glass.value as? String, original)
+        let original = glass.value as? String ?? "1"
+        glass.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", original), object: glass)], timeout: 5), .completed)
         app.navigationBars["Оформление"].buttons.element(boundBy: 0).tap()
         app.buttons["Мои стили"].tap()
         app.buttons["Чистый OLED"].tap()

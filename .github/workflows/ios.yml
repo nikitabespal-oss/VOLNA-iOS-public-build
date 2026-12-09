@@ -51,8 +51,8 @@ jobs:
           mkdir -p output/Payload
           cp -R "$APP" output/Payload/
           cd output
-          zip -qry VOLNA-0.4.1-unsigned.ipa Payload
-          shasum -a 256 VOLNA-0.4.1-unsigned.ipa > VOLNA-SHA256.txt
+          zip -qry VOLNA-0.4.2-unsigned.ipa Payload
+          shasum -a 256 VOLNA-0.4.2-unsigned.ipa > VOLNA-SHA256.txt
       - uses: actions/upload-artifact@v4
         if: steps.package.outcome == 'success'
         with:
@@ -88,6 +88,9 @@ jobs:
             sleep 3
             xcrun simctl io "$SIMULATOR_ID" screenshot "output/VOLNA-$SCREEN.png"
           done
+          xcrun simctl launch --terminate-running-process "$SIMULATOR_ID" com.bespal.volna --demo --reset-settings --style-preview --screen player
+          sleep 3
+          xcrun simctl io "$SIMULATOR_ID" screenshot output/VOLNA-player-style.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:

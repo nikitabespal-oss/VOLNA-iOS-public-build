@@ -16,11 +16,16 @@ import SwiftUI
                     bootstrapped = true
                     let args = ProcessInfo.processInfo.arguments
                     if args.contains("--reset-settings") { model.preferences.reset() }
+                    if args.contains("--style-preview") {
+                        var style = AppearanceSettings()
+                        style.accent = .violet; style.skin = .midnight; style.font = .rounded; style.playerBackground = .aurora
+                        model.preferences.settings = style
+                    }
                     if args.contains("--demo") {
                         model.enterDemo()
                         if let index = args.firstIndex(of: "--screen"), args.indices.contains(index + 1), ["player", "lyrics"].contains(args[index + 1]) {
                             model.play(Demo.tracks)
-                            // The zoom source must be in the window before presentation.
+                            // Let the home screen complete its first frame before the demo presentation.
                             try? await Task.sleep(nanoseconds: 600_000_000)
                             guard !Task.isCancelled else { return }
                             model.playerPresented = true

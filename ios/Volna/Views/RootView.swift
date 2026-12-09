@@ -59,9 +59,7 @@ struct RootView: View {
         .sheet(isPresented: $model.loginPresented, onDismiss: model.cancelLogin) { LoginScreen().presentationDetents([.large]).presentationDragIndicator(.visible) }
         .sheet(isPresented: $settingsPresented) { SettingsScreen().presentationDragIndicator(.visible) }
         .fullScreenCover(isPresented: $model.playerPresented) {
-            if #available(iOS 18.0, *) {
-                PlayerScreen().environmentObject(dock).navigationTransition(.zoom(sourceID: "player-cover", in: transition))
-            } else { PlayerScreen().environmentObject(dock) }
+            PlayerScreen().environmentObject(dock).interactiveDismissDisabled()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
@@ -129,10 +127,8 @@ struct RootView: View {
             })
             .animation(reduceMotion || preferences.settings.reduceAnimations ? nil : .smooth(duration: 0.22), value: song.id)
     }
-    @ViewBuilder private func artworkSource(_ song: Track) -> some View {
-        if #available(iOS 18.0, *) {
-            ArtworkView(url: song.artworkURL, seed: song.id.value, radius: preferences.settings.miniShape.radius).matchedTransitionSource(id: "player-cover", in: transition)
-        } else { ArtworkView(url: song.artworkURL, seed: song.id.value, radius: preferences.settings.miniShape.radius) }
+    private func artworkSource(_ song: Track) -> some View {
+        ArtworkView(url: song.artworkURL, seed: song.id.value, radius: preferences.settings.miniShape.radius)
     }
 }
 

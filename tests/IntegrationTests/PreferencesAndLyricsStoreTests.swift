@@ -163,33 +163,43 @@ private final class CancelledRequestProtocol: URLProtocol {
         try await Task.sleep(nanoseconds: 100_000_000)
     }
 
-    func testWaveSkipsAnUnavailableFirstStreamInsteadOfStopping() async throws {
+    func testWaveKeepsFailedTrackAndRetriesItWithoutCreatingAnotherSession() async throws {
+        let counter = RequestCounter()
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [StubURLProtocol.self]
         StubURLProtocol.handler = { request in
             if request.url?.path == "/rotor/session/new" {
-                return (200, Data(#"{"result":{"radioSessionId":"session-1","batchId":"b1","sequence":[{"track":{"id":"101","title":"Недоступный"}},{"track":{"id":"102","title":"Доступный"}}]}}"#.utf8))
-            }
-            if request.url?.path.hasSuffix("/tracks") == true {
-                return (200, Data(#"{"result":{"batchId":"b2","sequence":[{"track":{"id":"103","title":"Ещё трек"}}]}}"#.utf8))
+                counter.increment("new")
+                return (200, Data(#"{"result":{"radioSessionId":"session-1","batchId":"b1","sequence":[{"track":{"id":"101","title":"Первый"}},{"track":{"id":"102","title":"Второй"}}]}}"#.utf8))
             }
             return (200, Data(#"{"result":{}}"#.utf8))
         }
         defer { StubURLProtocol.handler = nil }
         let api = YandexAPI(session: URLSession(configuration: configuration))
         let playback = PlaybackService(api: api, streamProvider: { song in
-            if song.id.value == "101" { throw MusicError.unavailable }
-            try await Task.sleep(nanoseconds: 5_000_000_000)
+            counter.increment("audio-" + song.id.value)
             throw MusicError.unavailable
         })
         playback.startWave()
-        for _ in 0..<100 {
-            if playback.track?.id.value == "102" { break }
+        for _ in 0..<200 {
+            if playback.state == .failed { break }
             try await Task.sleep(nanoseconds: 10_000_000)
         }
+        XCTAssertEqual(playback.track?.id.value, "101")
+        XCTAssertEqual(playback.queue.index, 0)
+        XCTAssertEqual(playback.state, .failed)
+        XCTAssertEqual(counter.count("audio-102"), 0)
+        playback.activateWave(seeds: ["user:onyourwave"])
+        for _ in 0..<200 {
+            if playback.state == .failed { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(playback.track?.id.value, "101")
+        XCTAssertEqual(counter.count("audio-101"), 2)
+        XCTAssertEqual(counter.count("audio-102"), 0)
+        XCTAssertEqual(counter.count("new"), 1)
+        playback.next() // Only an explicit Next action changes the selected song.
         XCTAssertEqual(playback.track?.id.value, "102")
-        XCTAssertTrue(playback.isPlaybackRequested)
-        XCTAssertEqual(playback.state, .preparing)
         playback.stop(); api.resetMemory()
         try await Task.sleep(nanoseconds: 100_000_000)
     }

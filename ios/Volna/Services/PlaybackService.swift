@@ -44,7 +44,6 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     private var listenedSeconds = 0.0
     private var lastTick = ProcessInfo.processInfo.systemUptime
     private var temporaryAudio: URL?
-    private var consecutiveWaveFailures = 0
     var isPlaybackRequested: Bool { wantsToPlay }
     var isPlaying: Bool { state == .playing || state == .buffering }
     var busy: Bool { state == .preparing || state == .buffering }
@@ -72,7 +71,6 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
                 switch self.player.timeControlStatus {
                 case .playing:
                     self.state = .playing
-                    self.consecutiveWaveFailures = 0
                     if !self.reportedStart {
                         self.reportedStart = true
                         self.reportRadio("trackStarted", song: self.track)
@@ -140,12 +138,8 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         if !resume { pause() }
     }
     func toggle() {
-        if isWave, state == .failed, queue.index == queue.tracks.count - 1 {
-            wantsToPlay = true; advanceAfterRefill = true; state = .buffering
-            refillWaveIfNeeded(force: true); return
-        }
         if isPlaying || state == .preparing { pause() }
-        else if state == .failed { prepareCurrent(resumeAt: position) }
+        else if state == .failed { retryCurrent() }
         else if track != nil {
             do {
                 wantsToPlay = true
@@ -250,7 +244,6 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
                 loadLockScreenArtwork(song, request: expected)
             } catch is CancellationError {} catch {
                 guard expected == requestID else { return }
-                if isSkippable(error), skipFailedWaveTrack() { return }
                 fail(error.localizedDescription)
             }
         }
@@ -259,7 +252,7 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     func startWave(seeds: [String] = ["user:onyourwave"]) {
         let played = Array(queue.tracks.suffix(80).map(\.playbackID))
         stop(clearSleepTimer: false)
-        isWave = true; waveLoading = true; radioSeeds = seeds; consecutiveWaveFailures = 0
+        isWave = true; waveLoading = true; radioSeeds = seeds
         let expected = radioGeneration
         radioTask = Task { [weak self] in
             guard let self else { return }
@@ -290,7 +283,11 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         }
     }
     func activateWave(seeds: [String]) {
-        if !isWave || state == .failed { startWave(seeds: seeds); return }
+        if !isWave { startWave(seeds: seeds); return }
+        if state == .failed {
+            if track != nil { retryCurrent() } else { startWave(seeds: seeds) }
+            return
+        }
         if waveLoading && track == nil { return }
         if state == .preparing || state == .buffering {
             wantsToPlay = true
@@ -298,6 +295,12 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
             return
         }
         toggle()
+    }
+    func retryCurrent() {
+        guard track != nil, queue.current != nil else { return }
+        advanceAfterRefill = false
+        let resume = duration > 0 && position >= duration - 0.5 ? 0 : position
+        prepareCurrent(resumeAt: resume)
     }
     func waveLike(_ song: Track, liked: Bool) { reportRadio(liked ? "like" : "unlike", song: song) }
     func setSleepTimer(minutes: Int?) {
@@ -370,26 +373,12 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     private func recover(request: UUID) {
         guard request == requestID else { return }
         guard wantsToPlay, recoveryCount < 1 else {
-            if skipFailedWaveTrack() { return }
             fail("Воспроизведение прервалось. Нажми play, чтобы попробовать снова."); return
         }
         recoveryCount += 1
         prepareCurrent(resumeAt: position, recovering: true)
     }
-    private func isSkippable(_ error: Error) -> Bool {
-        guard let error = error as? MusicError else { return false }
-        switch error { case .unavailable, .forbidden, .invalidResponse, .http(404): return true; default: return false }
-    }
-    private func skipFailedWaveTrack() -> Bool {
-        guard isWave, wantsToPlay else { return false }
-        consecutiveWaveFailures += 1
-        guard consecutiveWaveFailures < 3 else { return false }
-        reportRadio("skipFailed", song: track, played: listenedSeconds)
-        if queue.next() != nil { prepareCurrent(); refillWaveIfNeeded() }
-        else { advanceAfterRefill = true; player.pause(); state = .buffering; refillWaveIfNeeded(force: true) }
-        return true
-    }
-    private func fail(_ message: String) { player.pause(); state = .failed; errorMessage = message; updateNowPlaying() }
+    private func fail(_ message: String) { player.pause(); wantsToPlay = false; state = .failed; errorMessage = message; updateNowPlaying() }
     private func clearItemNotifications() { itemNotifications.forEach(NotificationCenter.default.removeObserver); itemNotifications.removeAll() }
     private func clearTemporaryAudio() {
         if let temporaryAudio { try? FileManager.default.removeItem(at: temporaryAudio) }
