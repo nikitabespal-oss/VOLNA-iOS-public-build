@@ -17,7 +17,7 @@ concurrency:
 jobs:
   build:
     runs-on: ${{ inputs.runner || 'macos-26-intel' }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
     steps:
@@ -61,21 +61,19 @@ jobs:
             output/*.ipa
             output/*.txt
           retention-days: 14
-      - name: Start iPhone simulator after publishing IPA
-        run: xcrun simctl boot "$SIMULATOR_ID" || true
       - name: Build simulator tests
         id: simulator-build
-        timeout-minutes: 18
+        timeout-minutes: 25
         working-directory: ios
         run: |
-          xcodebuild -project Volna.xcodeproj -scheme Volna -configuration Release -destination "id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath sim-build CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES build-for-testing > simulator-build.log 2>&1 || { tail -160 simulator-build.log; exit 1; }
+          xcodebuild -project Volna.xcodeproj -scheme Volna -configuration Release -destination "id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath sim-build CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" build-for-testing > simulator-build.log 2>&1 || { tail -160 simulator-build.log; exit 1; }
       - name: Test native app on iPhone simulator
         timeout-minutes: 18
         working-directory: ios
         run: |
           xcrun simctl boot "$SIMULATOR_ID" || true
           python3 -c 'import os,subprocess; subprocess.run(["xcrun","simctl","bootstatus",os.environ["SIMULATOR_ID"],"-b"],check=True,timeout=300)'
-          xcodebuild -project Volna.xcodeproj -scheme Volna -configuration Release -destination "id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath sim-build CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES test-without-building > simulator-tests.log 2>&1 || { tail -160 simulator-tests.log; exit 1; }
+          xcodebuild -project Volna.xcodeproj -scheme Volna -configuration Release -destination "id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath sim-build CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" test-without-building > simulator-tests.log 2>&1 || { tail -160 simulator-tests.log; exit 1; }
       - name: Capture actual screens
         timeout-minutes: 5
         if: always() && steps.simulator-build.outcome == 'success'
@@ -85,11 +83,11 @@ jobs:
           xcrun simctl ui "$SIMULATOR_ID" appearance dark
           for SCREEN in home search library player lyrics settings; do
             xcrun simctl launch --terminate-running-process "$SIMULATOR_ID" com.bespal.volna --demo --mini --preview-progress --screen "$SCREEN"
-            sleep 3
+            sleep 8
             xcrun simctl io "$SIMULATOR_ID" screenshot "output/VOLNA-$SCREEN.png"
           done
           xcrun simctl launch --terminate-running-process "$SIMULATOR_ID" com.bespal.volna --demo --reset-settings --style-preview --screen player
-          sleep 3
+          sleep 8
           xcrun simctl io "$SIMULATOR_ID" screenshot output/VOLNA-player-style.png
       - uses: actions/upload-artifact@v4
         if: always()
