@@ -82,7 +82,7 @@ private struct AppearanceSettingsScreen: View {
                 Picker("Шрифт", selection: $preferences.settings.font) { ForEach(AppFont.allCases, id: \.self) { Text($0.title).tag($0) } }
             }
             Section("Поверхности и обложки") {
-                Toggle("Liquid Glass", isOn: $preferences.settings.glass).toggleStyle(WholeRowSwitchStyle()).accessibilityIdentifier("glass-toggle")
+                WholeRowSwitch(title: "Liquid Glass", isOn: $preferences.settings.glass).accessibilityIdentifier("glass-toggle")
                 SettingsSlider(title: "Непрозрачность без стекла", value: $preferences.settings.surfaceOpacity, range: 0.04...0.35, multiplier: 100, suffix: "%").disabled(preferences.settings.glass)
                 SettingsSlider(title: "Скругление обложек", value: $preferences.settings.coverRadius, range: 0...28, suffix: " пт")
                 Toggle("Компактные строки треков", isOn: $preferences.settings.compactRows)
@@ -270,16 +270,20 @@ private struct StyleDocument: FileDocument {
 }
 
 // The whole labelled row is an activation target, including the native switch indicator.
-private struct WholeRowSwitchStyle: ToggleStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Button { configuration.isOn.toggle() } label: {
+private struct WholeRowSwitch: View {
+    let title: String
+    @Binding var isOn: Bool
+    var body: some View {
+        Button { isOn.toggle() } label: {
             HStack {
-                configuration.label.foregroundStyle(.primary)
+                Text(title).foregroundStyle(.primary)
                 Spacer()
-                Toggle("", isOn: configuration.$isOn).labelsHidden().toggleStyle(.switch)
+                Toggle("", isOn: $isOn).labelsHidden().toggleStyle(.switch)
                     .allowsHitTesting(false).accessibilityHidden(true)
             }.contentShape(Rectangle())
         }.buttonStyle(.plain)
-            .accessibilityValue(configuration.isOn ? "1" : "0")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(title)
+            .accessibilityValue(isOn ? "1" : "0")
     }
 }
