@@ -8,7 +8,11 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
 @MainActor final class PlaybackService: ObservableObject {
     @Published private(set) var track: Track?
     @Published private(set) var state: PlaybackState = .idle
-    @Published private(set) var position: Double = 0
+    let clock = PlaybackClock()
+    var position: Double {
+        get { clock.position }
+        set { clock.position = newValue }
+    }
     @Published private(set) var duration: Double = 0
     @Published private(set) var queue = PlaybackQueue()
     @Published private(set) var preview = false
@@ -151,6 +155,10 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         }
     }
     func pause() { wantsToPlay = false; resumeAfterInterruption = false; player.pause(); state = .paused; updateNowPlaying() }
+    func presentationPosition() -> Double {
+        let time = player.currentTime().seconds
+        return time.isFinite ? max(0, time) : position
+    }
     func seek(to value: Double) {
         guard value.isFinite, duration.isFinite, duration > 0, player.currentItem != nil else { return }
         let target = min(max(0, value), duration)
@@ -228,7 +236,7 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
                     }
                 }
                 itemNotifications.append(NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-                    Task { @MainActor in guard let self, expected == self.requestID else { return }; self.next(automatic: true) }
+                    Task { @MainActor in guard let self, expected == self.requestID else { return }; self.handleEndOfItem() }
                 })
                 itemNotifications.append(NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] _ in
                     Task { @MainActor in guard let self, expected == self.requestID else { return }; self.recover(request: expected) }
@@ -368,6 +376,18 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
                 errorMessage = "Не удалось продолжить волну: " + error.localizedDescription
                 if advanceAfterRefill { advanceAfterRefill = false; player.pause(); state = .failed }
             }
+        }
+    }
+    // A preview or truncated response is not a completed song. Keep the queue position.
+    func handleEndOfItem() {
+        guard let song = track, state != .failed, state != .ended else { return }
+        let actualDuration = player.currentItem?.duration.seconds ?? duration
+        switch PlaybackCompletionPolicy.result(expected: song.duration, actual: actualDuration, preview: preview) {
+        case .complete: next(automatic: true)
+        case .preview:
+            fail("Доступен только фрагмент. Трек оставлен в плеере — можно повторить или переключить вручную.")
+        case .truncated:
+            recover(request: requestID)
         }
     }
     private func recover(request: UUID) {

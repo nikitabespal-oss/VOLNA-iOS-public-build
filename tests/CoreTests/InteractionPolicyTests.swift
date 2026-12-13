@@ -56,4 +56,12 @@ final class InteractionPolicyTests: XCTestCase {
         XCTAssertFalse(detector.sample(magnitude: 1.0, time: 4.2))
         XCTAssertTrue(detector.sample(magnitude: 3.0, time: 4.4))
     }
+    func testPreviewAndTruncatedAudioAreNotCompletedSongs() {
+        XCTAssertEqual(PlaybackCompletionPolicy.result(expected: 180, actual: 30, preview: true), .preview)
+        XCTAssertEqual(PlaybackCompletionPolicy.result(expected: 180, actual: 30, preview: false), .truncated)
+        XCTAssertEqual(PlaybackCompletionPolicy.result(expected: 180, actual: 179, preview: false), .complete)
+        XCTAssertEqual(PlaybackCompletionPolicy.result(expected: 180, actual: .nan, preview: false), .truncated)
+        XCTAssertEqual(PlaybackCompletionPolicy.result(expected: 0, actual: 90, preview: false), .complete)
+    }
+
 }

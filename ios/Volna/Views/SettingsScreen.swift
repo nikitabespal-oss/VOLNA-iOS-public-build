@@ -82,7 +82,7 @@ private struct AppearanceSettingsScreen: View {
                 Picker("Шрифт", selection: $preferences.settings.font) { ForEach(AppFont.allCases, id: \.self) { Text($0.title).tag($0) } }
             }
             Section("Поверхности и обложки") {
-                Toggle("Liquid Glass", isOn: $preferences.settings.glass).accessibilityIdentifier("glass-toggle")
+                Toggle("Liquid Glass", isOn: $preferences.settings.glass).toggleStyle(WholeRowSwitchStyle()).accessibilityIdentifier("glass-toggle")
                 SettingsSlider(title: "Непрозрачность без стекла", value: $preferences.settings.surfaceOpacity, range: 0.04...0.35, multiplier: 100, suffix: "%").disabled(preferences.settings.glass)
                 SettingsSlider(title: "Скругление обложек", value: $preferences.settings.coverRadius, range: 0...28, suffix: " пт")
                 Toggle("Компактные строки треков", isOn: $preferences.settings.compactRows)
@@ -142,6 +142,7 @@ struct LyricsSettingsScreen: View {
                 Toggle("Выравнивание по центру", isOn: $preferences.settings.centerLyrics)
                 Toggle("Размытие неактивных строк", isOn: $preferences.settings.blurInactiveLyrics)
                 Toggle("Подсветка по словам", isOn: $preferences.settings.wordKaraoke)
+                Text("Точные метки слов используются, если они есть в тексте. Для построчных меток время слов рассчитывается приблизительно.").font(.caption).foregroundStyle(.secondary)
                 Toggle("Следовать за текстом", isOn: $preferences.settings.lyricsFollow)
             }
             Section("Синхронизация") {
@@ -266,4 +267,19 @@ private struct StyleDocument: FileDocument {
     init(data: Data) { self.data = data }
     init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
+
+// The whole labelled row is an activation target, including the native switch indicator.
+private struct WholeRowSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack {
+                configuration.label.foregroundStyle(.primary)
+                Spacer()
+                Toggle("", isOn: configuration.$isOn).labelsHidden().toggleStyle(.switch)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityValue(configuration.isOn ? "1" : "0")
+    }
 }

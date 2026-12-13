@@ -76,17 +76,17 @@ final class VolnaUITests: XCTestCase {
         let settings = app.buttons["open-settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 10)); settings.tap()
         app.buttons["Тема, цвет и шрифт"].tap()
-        let glass = app.switches["glass-toggle"]
+        let glass = app.buttons["glass-toggle"]
         XCTAssertTrue(glass.waitForExistence(timeout: 5))
         let original = glass.value as? String ?? "1"
-        glass.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        glass.tap()
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != %@", original), object: glass)], timeout: 5), .completed)
         app.navigationBars["Оформление"].buttons.element(boundBy: 0).tap()
         app.buttons["Мои стили"].tap()
         app.buttons["Чистый OLED"].tap()
         app.navigationBars["Мои стили"].buttons.element(boundBy: 0).tap()
         app.buttons["Тема, цвет и шрифт"].tap()
-        XCTAssertEqual(app.switches["glass-toggle"].value as? String, "1")
+        XCTAssertEqual(app.buttons["glass-toggle"].value as? String, "1")
     }
     func testMultipleArtistsOfferAChoiceAndOpenSelectedArtist() {
         let app = XCUIApplication()

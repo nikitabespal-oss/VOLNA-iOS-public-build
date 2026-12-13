@@ -34,6 +34,8 @@ struct TrackingScrollView<Content: View>: View {
     @EnvironmentObject private var dock: BottomDockState
     @State private var identity = UUID()
     @State private var offset: CGFloat = 0
+    @State private var userScrolling = false
+    @State private var fingerTranslation: CGFloat = 0
     let isDetail: Bool
     let content: Content
     init(isDetail: Bool = false, @ViewBuilder content: () -> Content) {
@@ -47,13 +49,29 @@ struct TrackingScrollView<Content: View>: View {
     }
     @ViewBuilder private var trackedScroll: some View {
         if #available(iOS 18.0, *) {
-            scrollContent.onScrollGeometryChange(for: CGFloat.self) { geometry in
-                max(0, geometry.contentOffset.y + geometry.contentInsets.top)
-            } action: { _, value in offset = value }
+            scrollContent.onScrollGeometryChange(for: DockScrollMetrics.self) { geometry in
+                DockScrollMetrics(offset: max(0, geometry.contentOffset.y + geometry.contentInsets.top), height: geometry.containerSize.height)
+            } action: { old, value in
+                offset = value.offset
+                if userScrolling, abs(old.height - value.height) < 1 { dock.scroll(to: value.offset) }
+                else { dock.rebase(to: value.offset) }
+            }
+            .onScrollPhaseChange { _, phase in
+                userScrolling = phase.isScrolling
+                if userScrolling { dock.rebase(to: offset) } else { dock.endDrag() }
+            }
         } else {
             scrollContent.onPreferenceChange(VerticalOffsetKey.self) { value in
-                Task { @MainActor in offset = max(0, -value) }
+                Task { @MainActor in
+                    offset = max(0, -value)
+                    if fingerTranslation != 0 { dock.drag(fingerTranslation, offset: offset) }
+                }
             }
+            .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { value in
+                guard abs(value.translation.height) > abs(value.translation.width) else { return }
+                fingerTranslation = value.translation.height
+                dock.drag(fingerTranslation, offset: offset)
+            }.onEnded { _ in fingerTranslation = 0; dock.endDrag() })
         }
     }
     private var scrollContent: some View {
@@ -68,9 +86,5 @@ struct TrackingScrollView<Content: View>: View {
         .frame(maxWidth: .infinity)
         .coordinateSpace(name: identity)
         .background(preferences.background)
-        .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { value in
-            guard abs(value.translation.height) > abs(value.translation.width) else { return }
-            dock.drag(value.translation.height, offset: offset)
-        }.onEnded { _ in dock.endDrag() })
     }
 }

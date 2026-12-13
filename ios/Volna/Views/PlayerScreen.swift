@@ -189,7 +189,8 @@ private struct PlayerScrubber: View {
     @EnvironmentObject private var playback: PlaybackService
     @State private var scrubbing = false
     @State private var proposed = 0.0
-    var displayed: Double { scrubbing ? proposed : playback.position }
+    @EnvironmentObject private var clock: PlaybackClock
+    var displayed: Double { scrubbing ? proposed : clock.position }
     var body: some View {
         VStack(spacing: 2) {
             GeometryReader { geometry in

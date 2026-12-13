@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 struct LyricsScreen: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var playback: PlaybackService
+    @EnvironmentObject private var clock: PlaybackClock
     @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
@@ -18,7 +19,7 @@ struct LyricsScreen: View {
                 MusicBackdrop(song: playback.track, intensity: 0.6)
                 VStack(spacing: 0) {
                     if let lyrics = model.lyrics, !lyrics.isEmpty {
-                        let active = lyrics.activeIndex(at: playback.position, adjustment: adjustment)
+                        let active = lyrics.activeIndex(at: clock.position, adjustment: adjustment)
                         ScrollViewReader { proxy in
                             ScrollView {
                                 LazyVStack(alignment: .leading, spacing: 24) {
@@ -27,19 +28,9 @@ struct LyricsScreen: View {
                                             if let start = line.start { playback.seek(to: max(0, start - adjustment)); follow = true }
                                         } label: {
                                             Group {
-                                                if preferences.settings.wordKaraoke, !line.words.isEmpty, active == index {
-                                                    WordFlow(spacing: 0, lineSpacing: 4, centered: preferences.settings.centerLyrics) {
-                                                        ForEach(Array(line.words.enumerated()), id: \.offset) { wordIndex, word in
-                                                            let progress = lyrics.wordProgress(line: index, word: wordIndex, at: playback.position, adjustment: adjustment, duration: playback.duration)
-                                                            Text(word.text).foregroundStyle(.white.opacity(0.28))
-                                                                .overlay(alignment: .leading) {
-                                                                    GeometryReader { geometry in
-                                                                        Text(word.text).foregroundStyle(preferences.accent)
-                                                                            .mask(alignment: .leading) { Rectangle().frame(width: geometry.size.width * progress) }
-                                                                    }
-                                                                }.fixedSize()
-                                                        }
-                                                    }
+                                                if preferences.settings.wordKaraoke, line.start != nil {
+                                                    KaraokeLine(segments: lyrics.wordSegments(line: index, duration: playback.duration), active: active == index, adjustment: adjustment)
+                                                        .accessibilityIdentifier("karaoke-line-\(index)")
                                                 } else {
                                                     Text(line.text.isEmpty ? "•••" : line.text)
                                                         .foregroundStyle(active == index || !lyrics.synchronized ? preferences.accent : .white.opacity(0.3))
@@ -73,8 +64,9 @@ struct LyricsScreen: View {
                             Button("К текущей строке", systemImage: "arrow.up.arrow.down") { follow = true }
                                 .font(.subheadline.bold()).padding(14).glassSurface(radius: 25).padding(.bottom, 12)
                         }
-                        Text(lyrics.wordSynchronized && preferences.settings.wordKaraoke ? "Караоке · по словам" : lyrics.synchronized ? "Караоке · по строкам" : "Текст без временных меток")
+                        Text(lyrics.synchronized && preferences.settings.wordKaraoke ? (lyrics.estimatedWordTiming ? "Караоке · по словам · приблизительно" : "Караоке · по словам") : lyrics.synchronized ? "Караоке · по строкам" : "Текст без временных меток")
                             .font(.caption).foregroundStyle(.secondary).padding(.bottom, 12)
+                            .accessibilityHint(lyrics.estimatedWordTiming ? "Время слов рассчитано по строкам и может отличаться от вокала" : "Временные метки источника")
                     } else if model.lyricsLoading {
                         Spacer(); ProgressView("Загружаем текст…"); Spacer()
                     } else {
@@ -132,6 +124,38 @@ struct LyricsScreen: View {
                     guard data.count <= 2_000_000, let text = String(data: data, encoding: .utf8) else { throw MusicError.invalidResponse }
                     model.lyrics = LyricsParser.parse(text); model.lyricsError = nil; follow = true
                 } catch { model.message = "Не удалось прочитать текст. Нужен файл LRC или TXT в UTF-8." }
+            }
+        }
+    }
+}
+
+private struct KaraokeLine: View {
+    @EnvironmentObject private var playback: PlaybackService
+    @EnvironmentObject private var preferences: AppPreferences
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let segments: [KaraokeSegment]
+    let active: Bool
+    let adjustment: Double
+    var body: some View {
+        if segments.isEmpty { Text("•••").foregroundStyle(.secondary) }
+        else if active {
+            TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !playback.isPlaying || reduceMotion || preferences.settings.reduceAnimations)) { _ in
+                words(at: playback.presentationPosition() + adjustment)
+            }
+        } else { words(at: -.infinity) }
+    }
+    private func words(at time: Double) -> some View {
+        WordFlow(spacing: 0, lineSpacing: 4, centered: preferences.settings.centerLyrics) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                let progress = segment.progress(at: time)
+                Text(segment.text).foregroundStyle(.white.opacity(active ? 0.28 : 0.3))
+                    .overlay(alignment: .leading) {
+                        GeometryReader { geometry in
+                            Text(segment.text).foregroundStyle(preferences.accent)
+                                .mask(alignment: .leading) { Rectangle().frame(width: geometry.size.width * progress) }
+                        }
+                    }.fixedSize()
+                    .blur(radius: active || reduceMotion || !preferences.settings.blurInactiveLyrics ? 0 : 0.55)
             }
         }
     }

@@ -8,6 +8,7 @@ import SwiftUI
             RootView()
                 .environmentObject(model)
                 .environmentObject(model.playback)
+                .environmentObject(model.playback.clock)
                 .environmentObject(model.preferences)
                 .preferredColorScheme(.dark)
                 .tint(.white)

@@ -114,7 +114,7 @@ struct RootView: View {
         }.padding(10)
             .background {
                 if preferences.settings.miniProgress {
-                    MiniPlayerProgress(progress: min(1, max(0, playback.position / max(1, playback.duration))))
+                    MiniPlayerProgress()
                 }
             }
             .glassSurface(radius: 34)
@@ -135,7 +135,9 @@ struct RootView: View {
 private struct MiniPlayerProgress: View {
     @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let progress: Double
+    @EnvironmentObject private var clock: PlaybackClock
+    @EnvironmentObject private var playback: PlaybackService
+    private var progress: Double { min(1, max(0, clock.position / max(1, playback.duration))) }
     var body: some View {
         GeometryReader { geometry in
             Rectangle()

@@ -3,6 +3,21 @@ import Foundation
 public struct KaraokeWord: Codable, Equatable, Sendable {
     public let text: String
     public let start: Double
+    public let end: Double?
+    public init(text: String, start: Double, end: Double? = nil) {
+        self.text = text; self.start = start; self.end = end
+    }
+}
+
+public struct KaraokeSegment: Equatable, Sendable {
+    public let text: String
+    public let start: Double
+    public let end: Double
+    public func progress(at time: Double) -> Double {
+        guard time.isFinite else { return 0 }
+        guard end > start else { return time >= start ? 1 : 0 }
+        return min(1, max(0, (time - start) / (end - start)))
+    }
 }
 
 public struct LyricLine: Codable, Identifiable, Equatable, Sendable {
@@ -16,6 +31,7 @@ public struct LyricsDocument: Codable, Equatable, Sendable {
     public let lines: [LyricLine]
     public var synchronized: Bool { lines.contains { $0.start != nil } }
     public var wordSynchronized: Bool { lines.contains { !$0.words.isEmpty } }
+    public var estimatedWordTiming: Bool { lines.contains { $0.start != nil && $0.words.isEmpty && !$0.text.trimmingCharacters(in: .whitespaces).isEmpty } }
     public var isEmpty: Bool { lines.allSatisfy { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
 
     public func activeIndex(at position: Double, adjustment: Double = 0) -> Int? {
@@ -33,16 +49,37 @@ public struct LyricsDocument: Codable, Equatable, Sendable {
 
     public func wordProgress(line index: Int, word: Int, at position: Double, adjustment: Double = 0, duration: Double) -> Double {
         guard lines.indices.contains(index), lines[index].words.indices.contains(word) else { return 0 }
-        let words = lines[index].words
-        let begin = words[word].start
-        let end: Double
-        if words.indices.contains(word + 1) { end = words[word + 1].start }
-        else if lines.indices.contains(index + 1), let next = lines[index + 1].start { end = next }
-        else { end = max(begin + 0.25, duration) }
-        let time = position + adjustment
-        guard time.isFinite else { return 0 }
-        if end <= begin { return time >= begin ? 1 : 0 }
-        return min(1, max(0, (time - begin) / (end - begin)))
+        let segments = wordSegments(line: index, duration: duration)
+        guard segments.indices.contains(word) else { return 0 }
+        return segments[word].progress(at: position + adjustment)
+    }
+
+    public func wordSegments(line index: Int, duration: Double) -> [KaraokeSegment] {
+        guard lines.indices.contains(index), let begin = lines[index].start, begin.isFinite else { return [] }
+        let line = lines[index]
+        let next = lines.dropFirst(index + 1).compactMap(\.start).first { $0 > begin }
+        let boundary = next ?? (duration.isFinite && duration > begin ? duration : begin + 8)
+        if !line.words.isEmpty {
+            return line.words.enumerated().map { wordIndex, word in
+                let nextWord = wordIndex + 1 < line.words.count ? line.words[wordIndex + 1].start : boundary
+                return KaraokeSegment(text: word.text, start: word.start, end: max(word.start, min(word.end ?? nextWord, boundary)))
+            }
+        }
+        // Line-only LRC has no exact vocal alignment. Supply an explicitly labelled approximation.
+        let pattern = try! NSRegularExpression(pattern: #"\S+\s*"#)
+        let text = line.text as NSString
+        let tokens = pattern.matches(in: line.text, range: NSRange(location: 0, length: text.length)).map { text.substring(with: $0.range) }
+        guard !tokens.isEmpty, boundary > begin else { return [] }
+        let weights = tokens.map { max(1, pow(Double($0.filter { !$0.isWhitespace && !$0.isPunctuation }.count), 0.65)) }
+        let total = weights.reduce(0, +)
+        // Do not stretch the final word across a long instrumental break.
+        let span = min(boundary - begin, max(1.2, total * 0.32))
+        var cursor = begin
+        return zip(tokens, weights).map { token, weight in
+            let start = cursor; cursor += span * weight / total
+            return KaraokeSegment(text: token, start: start, end: cursor)
+        }
+
     }
 }
 
@@ -78,13 +115,13 @@ public enum LyricsParser {
                 let begin = NSMaxRange(match.range)
                 let end = index + 1 < wordMatches.count ? wordMatches[index + 1].range.location : (body as NSString).length
                 let text = (body as NSString).substring(with: NSRange(location: begin, length: end - begin))
-                if !text.isEmpty { words.append(KaraokeWord(text: text, start: seconds(match, in: body) + offset)) }
+                if !text.isEmpty { words.append(KaraokeWord(text: text, start: seconds(match, in: body) + offset, end: index + 1 < wordMatches.count ? seconds(wordMatches[index + 1], in: body) + offset : nil)) }
             }
             let text = wordStamps.stringByReplacingMatches(in: body, range: NSRange(body.startIndex..., in: body), withTemplate: "")
             for match in matches {
                 let time = seconds(match, in: line) + offset
                 let shift = seconds(match, in: line) - seconds(matches[0], in: line)
-                let shiftedWords = words.map { KaraokeWord(text: $0.text, start: $0.start + shift) }
+                let shiftedWords = words.map { KaraokeWord(text: $0.text, start: $0.start + shift, end: $0.end.map { $0 + shift }) }
                 // Discard malformed word timing; keep honest line-level synchronization.
                 let valid = zip(shiftedWords, shiftedWords.dropFirst()).allSatisfy { $0.0.start <= $0.1.start }
                 timed.append((time, text, valid ? shiftedWords : [], timed.count))

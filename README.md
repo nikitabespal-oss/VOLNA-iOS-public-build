@@ -35,7 +35,7 @@ Workflow `.github/workflows/ios.yml` автоматически запускае
 2. Компилирует Release для физического iPhone, сразу упаковывает IPA и публикует отдельный артефакт `VOLNA-IPA`, не дожидаясь симулятора.
 3. Запускает все тесты ядра, API, жизненного цикла сессии и UI в симуляторе iPhone; отдельный дублирующий прогон для macOS не выполняется.
 4. Снимает настоящие скриншоты главной, поиска, медиатеки, плеера и караоке в явно обозначенном деморежиме.
-5. Упаковывает `VOLNA-0.4.2-unsigned.ipa` для подписи сертификатом владельца устройства.
+5. Упаковывает `VOLNA-0.5.0-unsigned.ipa` для подписи сертификатом владельца устройства.
 
 В результате Actions появляется артефакт `VOLNA-IPA-and-screenshots`: IPA, SHA-256 и скриншоты. Эта IPA предназначена для последующей подписи вашим сертификатом и provisioning profile в используемом вами инструменте. В workflow сертификат и его пароль не требуются. Ad hoc code signature внутри упаковки не является установочной подписью разработчика.
 
@@ -71,3 +71,6 @@ open Volna.xcodeproj
 - API reference: [MarshalX/yandex-music-api](https://github.com/MarshalX/yandex-music-api), [документация](https://ym.marshal.dev/).
 - Использованы публично описанные контракты download-info, подписи запроса lyrics и OAuth Device Flow. Сведения о происхождении: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Визуальный ориентир: Dotify.fun и предоставленные пользователем скриншоты. Логотип и реализация VOLNA собственные; скриншоты и чужие фонограммы в приложение не включены.
+
+
+VOLNA 0.5.0: word highlighting also supports line-only LRC with clearly labelled approximate timing; native word boundaries retain priority. Playback ticks update a separate clock instead of invalidating the app. Preview/truncated audio never silently advances the queue. The wave illustration no longer restarts playback on touch; motion remix is opt-in. Navigation follows native scroll phases and ignores viewport resizing.

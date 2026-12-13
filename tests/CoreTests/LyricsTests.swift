@@ -45,4 +45,30 @@ final class LyricsTests: XCTestCase {
         XCTAssertTrue(LyricsParser.parse("[ar:Artist]").isEmpty)
         XCTAssertNil(LyricsParser.parse("[00:01]Слова").activeIndex(at: .nan))
     }
+    func testLineLyricsProduceIndividualWordWindowsWithoutClaimingSourceTiming() {
+        let lyrics = LyricsParser.parse("[00:10]Мы слушаем музыку\n[00:16]Дальше")
+        let words = lyrics.wordSegments(line: 0, duration: 30)
+        XCTAssertTrue(lyrics.estimatedWordTiming)
+        XCTAssertFalse(lyrics.wordSynchronized)
+        XCTAssertEqual(words.map(\.text).joined(), "Мы слушаем музыку")
+        XCTAssertEqual(words.count, 3)
+        XCTAssertEqual(words[0].start, 10)
+        XCTAssertLessThanOrEqual(words.last!.end, 16)
+        XCTAssertEqual(words[0].progress(at: words[1].start), 1)
+        XCTAssertEqual(words[2].progress(at: words[0].start), 0)
+        XCTAssertEqual(words[1].progress(at: (words[1].start + words[1].end) / 2), 0.5, accuracy: 0.001)
+    }
+    func testWordEndMarkerDoesNotStretchAcrossInstrumentalGap() {
+        let lyrics = LyricsParser.parse("[00:10]<00:10>Пой <00:11>со <00:12>мной<00:13>\n[00:30]Дальше")
+        XCTAssertEqual(lyrics.wordSegments(line: 0, duration: 60).last?.end, 13)
+        XCTAssertEqual(lyrics.wordProgress(line: 0, word: 2, at: 14, duration: 60), 1)
+        XCTAssertTrue(lyrics.estimatedWordTiming, "Mixed documents include a line-only row")
+    }
+    func testEstimatedWordsDoNotInventTimingForPlainTextOrStretchLongGaps() {
+        XCTAssertTrue(LyricsParser.parse("Просто слова").wordSegments(line: 0, duration: 180).isEmpty)
+        let lyrics = LyricsParser.parse("[00:10]Два слова\n[01:00]После проигрыша")
+        XCTAssertLessThan(lyrics.wordSegments(line: 0, duration: 90).last!.end, 16)
+        XCTAssertEqual(lyrics.wordSegments(line: 0, duration: 90).first!.progress(at: .nan), 0)
+    }
+
 }

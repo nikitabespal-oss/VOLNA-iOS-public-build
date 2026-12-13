@@ -203,4 +203,22 @@ private final class CancelledRequestProtocol: URLProtocol {
         playback.stop(); api.resetMemory()
         try await Task.sleep(nanoseconds: 100_000_000)
     }
+    func testPreviewEndingKeepsCurrentTrackInsteadOfAdvancing() async throws {
+        let api = YandexAPI()
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "volna-demo", withExtension: "wav"))
+        let playback = PlaybackService(api: api, streamProvider: { _ in StreamDescriptor(url: url, preview: true, bitrate: 0) })
+        playback.play(Demo.tracks)
+        for _ in 0..<500 {
+            if playback.preview { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(playback.preview)
+        let selected = playback.track?.id
+        playback.handleEndOfItem()
+        XCTAssertEqual(playback.track?.id, selected)
+        XCTAssertEqual(playback.queue.index, 0)
+        XCTAssertEqual(playback.state, .failed)
+        playback.stop()
+    }
+
 }

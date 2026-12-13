@@ -5,7 +5,7 @@ struct HomeScreen: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var playback: PlaybackService
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("waveShakeEnabled") private var shakeEnabled = true
+    @AppStorage("waveShakeEnabled") private var shakeEnabled = false
     @StateObject private var shake = ShakeMonitor()
     @State private var waveSettingsPresented = false
     @State private var waveBurst = 0
@@ -96,7 +96,7 @@ struct HomeScreen: View {
     private var waveHero: some View {
                 VStack(alignment: .leading, spacing: 8) {
                     DotWave(active: playback.isWave && playback.isPlaying, burst: waveBurst).frame(height: 250)
-                        .onTapGesture { remixWave() }
+
                     HStack(alignment: .center, spacing: 16) {
                         VStack(alignment: .leading, spacing: 7) {
                             Text("Моя волна").font(.system(size: 37, weight: .heavy, design: preferences.settings.font.design)).tracking(-1.1)

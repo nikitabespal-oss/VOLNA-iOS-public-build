@@ -3,7 +3,7 @@ import SwiftUI
 struct WaveSettingsScreen: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("waveShakeEnabled") private var shakeEnabled = true
+    @AppStorage("waveShakeEnabled") private var shakeEnabled = false
     @State private var draft = WavePreferences()
     @State private var initialized = false
     @State private var genreSearch = ""
