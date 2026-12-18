@@ -46,7 +46,11 @@ struct PlayerScreen: View {
                             transport.frame(height: 80)
                             Color.clear.frame(height: 12)
                             lowerActions(song).frame(height: 46)
-                            if let error = playback.errorMessage {
+                            if let loading = playback.loadingPlaybackLabel {
+                                Text(loading).font(.caption).foregroundStyle(.secondary)
+                                    .padding(.top, 14).accessibilityIdentifier("player-loading-status")
+                            }
+                            if let error = playback.errorMessage, !playback.busy {
                                 HStack(alignment: .top, spacing: 12) {
                                     Text(error).font(.caption).foregroundStyle(.secondary)
                                     Button("Повторить") { playback.retryCurrent() }.font(.caption.bold())
@@ -115,7 +119,7 @@ struct PlayerScreen: View {
                 if let song = playback.track, !song.creditedArtists.isEmpty {
                     Button(song.creditedArtists.count > 1 ? "Исполнители" : "Исполнитель", systemImage: "person.2") { openArtists(song) }
                 }
-                Button("Переподключить поток", systemImage: "arrow.clockwise") { playback.retryCurrent() }
+                Button("Переподключить поток", systemImage: "arrow.clockwise") { playback.retryCurrent() }.disabled(playback.busy)
             } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20)).frame(width: 44, height: 44) }
             .accessibilityLabel("Действия с треком")
         }.buttonStyle(.plain)
@@ -180,7 +184,7 @@ struct PlayerScreen: View {
                     if playback.busy { ProgressView().scaleEffect(1.3) }
                     else { Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 34, weight: .semibold)).contentTransition(.symbolEffect(.replace)) }
                 }.foregroundStyle(preferences.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }.accessibilityLabel(playback.isPlaying ? "Пауза" : "Воспроизвести").accessibilityIdentifier("player-play")
+            }.accessibilityLabel(playback.isPlaybackRequested ? "Пауза" : "Воспроизвести").accessibilityIdentifier("player-play")
             Button { playback.next() } label: {
                 Image(systemName: "forward.end.fill").font(.system(size: 25)).frame(maxWidth: .infinity, maxHeight: .infinity)
             }.accessibilityLabel("Следующий трек")

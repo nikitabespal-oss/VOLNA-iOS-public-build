@@ -36,8 +36,28 @@ public struct Album: Codable, Identifiable, Hashable, Sendable {
     public let artists: [Artist]?
     public let year: Int?
     public let type: String?
+    public let releaseDate: String?
     public var volumes: [[Track]]?
     public var artworkURL: URL? { Artwork.url(coverUri) }
+
+    public init(id: MusicID, title: String, coverUri: String? = nil, artists: [Artist]? = nil,
+                year: Int? = nil, type: String? = nil, releaseDate: String? = nil, volumes: [[Track]]? = nil) {
+        self.id = id; self.title = title; self.coverUri = coverUri; self.artists = artists
+        self.year = year; self.type = type; self.releaseDate = releaseDate; self.volumes = volumes
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, title, coverUri, artists, year, type, releaseDate, volumes }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(MusicID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        coverUri = try c.decodeIfPresent(String.self, forKey: .coverUri)
+        artists = try c.decodeIfPresent([Artist].self, forKey: .artists)
+        year = (try? c.decode(Int.self, forKey: .year)) ?? (try? c.decode(String.self, forKey: .year)).flatMap(Int.init)
+        type = try? c.decode(String.self, forKey: .type)
+        releaseDate = try? c.decode(String.self, forKey: .releaseDate)
+        volumes = try c.decodeIfPresent([[Track]].self, forKey: .volumes)
+    }
 }
 
 public struct Track: Codable, Identifiable, Hashable, Sendable {

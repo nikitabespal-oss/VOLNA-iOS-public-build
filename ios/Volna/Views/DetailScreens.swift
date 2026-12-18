@@ -99,7 +99,9 @@ struct CollectionScreen: View {
                 title = "Мне нравится"
                 if refresh || model.likedTracks.isEmpty { await model.loadLibrary() }
             case .album(let id):
-                let album = try await model.api.album(id)
+                let album: Album
+                if model.isDemo, let demo = ArtistDemoCatalog.album(id) { album = demo }
+                else { album = try await model.api.album(id) }
                 try Task.checkCancellation()
                 title = album.title; cover = album.artworkURL
                 subtitle = album.artists?.map(\.name).joined(separator: ", ") ?? "Альбом"
@@ -116,83 +118,5 @@ struct CollectionScreen: View {
                 title = playlist.title; subtitle = playlist.owner.name ?? "Плейлист"; cover = playlist.artworkURL; tracks = songs
             }
         } catch is CancellationError {} catch { self.error = error.localizedDescription }
-    }
-}
-
-struct ArtistScreen: View {
-    @EnvironmentObject private var model: AppModel
-    let id: String
-    @State private var page: ArtistPage?
-    @State private var error: String?
-    @State private var loading = true
-    var body: some View {
-        TrackingScrollView(isDetail: true) {
-            VStack(alignment: .leading, spacing: 30) {
-                if let page {
-                    ZStack(alignment: .bottomLeading) {
-                        ArtworkView(url: page.artist.artworkURL, seed: id, radius: 0).frame(height: 380)
-                        LinearGradient(colors: [.clear, .black.opacity(0.25), Color(red: 0.025, green: 0.025, blue: 0.03)], startPoint: .top, endPoint: .bottom)
-                        Text(page.artist.name).font(.system(size: 36, weight: .heavy)).padding(22).accessibilityIdentifier("artist-name-" + id)
-                    }.padding(.horizontal, -MusicLayout.pageInset)
-                    HStack(spacing: 12) {
-                        Button { model.play(page.popularTracks ?? []) } label: {
-                            Label("Слушать", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).padding(17).foregroundStyle(.black).background(.white, in: Capsule())
-                        }.disabled(page.popularTracks?.isEmpty != false)
-                        if let url = URL(string: "https://music.yandex.ru/artist/\(id)") {
-                            ShareLink(item: url) { Image(systemName: "square.and.arrow.up").frame(width: 54, height: 54).glassSurface(radius: 27) }
-                        }
-                    }
-                    if let songs = page.popularTracks, !songs.isEmpty {
-                        Text("Популярное").font(.title2.bold())
-                        LazyVStack(spacing: 7) {
-                            ForEach(Array(songs.enumerated()), id: \.offset) { index, song in TrackRow(track: song) { model.play(songs, at: index) } }
-                        }
-                    }
-                    if let albums = page.albums, !albums.isEmpty { albumSection("Релизы", albums: albums) }
-                    if let albums = page.alsoAlbums, !albums.isEmpty { albumSection("С участием", albums: albums) }
-                    if let artists = page.similarArtists, !artists.isEmpty {
-                        Text("Похожие").font(.title2.bold())
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 18) {
-                                ForEach(artists) { artist in
-                                    NavigationLink(value: MusicRoute.artist(artist.id.value)) {
-                                        VStack(spacing: 9) {
-                                            ArtworkView(url: artist.artworkURL, seed: artist.id.value, radius: 72).frame(width: 142, height: 142)
-                                            Text(artist.name).font(.subheadline.bold()).lineLimit(1)
-                                            Text("Артист").font(.caption).foregroundStyle(.secondary)
-                                        }.frame(width: 142)
-                                    }.buttonStyle(.plain)
-                                }
-                            }
-                        }.fullWidthCarousel()
-                    }
-                    if let description = page.artist.description?.text, !description.isEmpty {
-                        Text("Об исполнителе").font(.title2.bold())
-                        Text(description).font(.body).foregroundStyle(.secondary).lineSpacing(6)
-                    }
-                } else if loading { ProgressView().frame(maxWidth: .infinity).padding(.top, 100) }
-                else if let error { StatusCard(title: "Артист не загрузился", icon: "person.crop.circle.badge.exclamationmark", detail: error); Button("Повторить") { Task { await load() } } }
-            }.pagePadding().padding(.bottom, 30)
-        }.task(id: id) { await load() }.navigationBarTitleDisplayMode(.inline).toolbarRole(.editor)
-    }
-    private func albumSection(_ title: String, albums: [Album]) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(title).font(.title2.bold())
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 15) { ForEach(albums) { album in AlbumTile(album: album).frame(width: 165) } }
-            }.fullWidthCarousel()
-        }
-    }
-    private func load() async {
-        loading = true; error = nil
-        defer { loading = false }
-        if model.isDemo, id.hasPrefix("demo-") {
-            let artist = Demo.tracks.flatMap(\.creditedArtists).first { $0.id.value == id } ?? Artist(id: id, name: "Артист")
-            let songs = Demo.tracks.filter { $0.creditedArtists.contains { $0.id.value == id } }
-            page = ArtistPage(artist: artist, albums: [], alsoAlbums: [], similarArtists: [], popularTracks: songs)
-            return
-        }
-        do { let value = try await model.api.artist(id); try Task.checkCancellation(); page = value }
-        catch is CancellationError {} catch { self.error = error.localizedDescription }
     }
 }

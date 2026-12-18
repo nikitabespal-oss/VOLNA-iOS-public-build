@@ -11,49 +11,30 @@ struct RootView: View {
     @State private var keyboardVisible = false
     @State private var settingsPresented = false
     @State private var loginAfterSettingsDismiss = false
+    private var motion: VolnaMotion { VolnaMotion(system: reduceMotion, app: preferences.settings.reduceAnimations) }
+
     var body: some View {
         ZStack {
             preferences.background.ignoresSafeArea()
             VStack(spacing: 0) {
-            NavigationStack {
-                Group {
-                    switch tab {
-                    case 1: SearchScreen()
-                    case 2: LibraryScreen()
-                    default: HomeScreen()
+                NavigationStack {
+                    Group {
+                        switch tab {
+                        case 1: SearchScreen()
+                        case 2: LibraryScreen()
+                        default: HomeScreen()
+                        }
                     }
+                    .background(Color.clear)
+                    .toolbarBackground(.hidden, for: .navigationBar)
+                    .toolbar(dock.detailPresented ? .visible : .hidden, for: .navigationBar)
+                    .musicDestinations()
                 }
-                .background(Color.clear)
-                .toolbarBackground(.hidden, for: .navigationBar)
-                .toolbar(dock.detailPresented ? .visible : .hidden, for: .navigationBar)
-                .musicDestinations()
-            }
-            .id(tab)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if !keyboardVisible {
-                VStack(spacing: 10) {
-                    if let song = playback.track { miniPlayer(song) }
-                    if navigationVisible {
-                        HStack(spacing: 4) {
-                            tabButton(0, "Главная", "house")
-                            tabButton(2, "Медиатека", "folder")
-                            tabButton(1, "Поиск", "magnifyingglass")
-                            Button { settingsPresented = true } label: {
-                                Image(systemName: "gearshape").font(.system(size: 23))
-                                    .foregroundStyle(.white.opacity(0.65))
-                                    .frame(maxWidth: .infinity).frame(height: preferences.settings.compactNavigation ? 36 : 44)
-                            }.buttonStyle(.plain).accessibilityLabel("Настройки").accessibilityIdentifier("open-settings")
-                        }.padding(7).glassSurface(radius: 32)
-                            .accessibilityElement(children: .contain).accessibilityIdentifier("bottom-navigation")
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                }
-                .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 6)
-            }
+                .id(tab)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                bottomBar
             }
         }
-        .animation(reduceMotion || preferences.settings.reduceAnimations ? nil : .spring(response: 0.42, dampingFraction: 0.86), value: playback.track != nil)
-        .animation(reduceMotion || preferences.settings.reduceAnimations ? nil : .spring(response: 0.30, dampingFraction: 0.92), value: navigationVisible)
         .tint(preferences.accent).fontDesign(preferences.settings.font.design)
         .environmentObject(dock)
         .onChange(of: tab) { _, _ in dock.resetScroll() }
@@ -90,16 +71,47 @@ struct RootView: View {
         if model.account == nil { model.loginPresented = true }
     }
 
+    private var bottomBar: some View {
+        VStack(spacing: 0) {
+            if !keyboardVisible {
+                VStack(spacing: 10) {
+                    if let song = playback.track { miniPlayer(song).transition(motion.dockTransition) }
+                    if navigationVisible {
+                        HStack(spacing: 4) {
+                            tabButton(0, "Главная", "house")
+                            tabButton(2, "Медиатека", "folder")
+                            tabButton(1, "Поиск", "magnifyingglass")
+                            Button { settingsPresented = true } label: {
+                                Image(systemName: "gearshape").font(.system(size: 23))
+                                    .foregroundStyle(.white.opacity(0.65))
+                                    .frame(maxWidth: .infinity).frame(height: preferences.settings.compactNavigation ? 36 : 44)
+                            }.buttonStyle(.plain).accessibilityLabel("Настройки").accessibilityIdentifier("open-settings")
+                        }
+                        .padding(7).glassSurface(radius: 32)
+                        .accessibilityElement(children: .contain).accessibilityIdentifier("bottom-navigation")
+                        .transition(motion.dockTransition)
+                        .animation(motion.selection, value: tab)
+                    }
+                }
+                .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 6)
+            }
+        }
+        // Animate actual dock visibility, not every view in the navigation stack.
+        .animation(motion.dock, value: playback.track != nil)
+        .animation(motion.dock, value: navigationVisible)
+    }
+
     private func tabButton(_ index: Int, _ title: String, _ symbol: String) -> some View {
-        Button {
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { tab = index }
-        } label: {
+        Button { tab = index } label: {
             Image(systemName: tab == index && symbol != "magnifyingglass" ? symbol + ".fill" : symbol)
             .font(.system(size: 23, weight: tab == index ? .semibold : .regular))
             .foregroundStyle(tab == index ? preferences.accent : .white.opacity(0.5))
             .frame(maxWidth: .infinity).frame(height: preferences.settings.compactNavigation ? 36 : 44)
             .background {
-                if tab == index { Capsule().fill(.white.opacity(0.10)).matchedGeometryEffect(id: "selected-tab", in: transition) }
+                if tab == index {
+                    if motion.reduce { Capsule().fill(.white.opacity(0.10)) }
+                    else { Capsule().fill(.white.opacity(0.10)).matchedGeometryEffect(id: "selected-tab", in: transition) }
+                }
             }.contentShape(Capsule())
         }.buttonStyle(.plain).accessibilityLabel(title).accessibilityAddTraits(tab == index ? [.isSelected] : [])
     }
@@ -113,6 +125,8 @@ struct RootView: View {
                         Text(song.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                         Text(playback.preview ? "Фрагмент · \(song.artistName)" : song.artistName).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
                     }
+                    .contentTransition(motion.textTransition)
+                    .animation(motion.text, value: song.id)
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel("Открыть плеер: \(song.title)").accessibilityIdentifier("mini-player-open")
@@ -122,7 +136,10 @@ struct RootView: View {
             Button(action: playback.toggle) {
                 Group { if playback.busy { ProgressView() } else { Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 21)) } }
                     .frame(width: 42, height: 44)
-            }.buttonStyle(.plain).accessibilityLabel(playback.isPlaying ? "Пауза" : "Воспроизвести").accessibilityIdentifier("mini-player-play")
+            }.buttonStyle(.plain)
+                .accessibilityLabel(playback.isPlaybackRequested ? "Пауза" : "Воспроизвести")
+                .accessibilityValue(playback.loadingPlaybackLabel ?? "")
+                .accessibilityIdentifier("mini-player-play")
         }.padding(10)
             .background {
                 if preferences.settings.miniProgress {
@@ -137,7 +154,6 @@ struct RootView: View {
                 case nil: break
                 }
             })
-            .animation(reduceMotion || preferences.settings.reduceAnimations ? nil : .smooth(duration: 0.22), value: song.id)
     }
     private func artworkSource(_ song: Track) -> some View {
         ArtworkView(url: song.artworkURL, seed: song.id.value, radius: preferences.settings.miniShape.radius)

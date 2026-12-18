@@ -9,7 +9,7 @@ struct MusicBackdrop: View {
         ZStack {
             preferences.background
             if preferences.settings.playerBackground == .cover, let song {
-                ArtworkView(url: song.artworkURL, seed: song.id.value, radius: 0)
+                ArtworkView(url: song.artworkURL, seed: song.id.value, radius: 0, maxDecodePixels: 192)
                     .blur(radius: 85).opacity(preferences.settings.backgroundIntensity * intensity)
             } else if preferences.settings.playerBackground == .aurora {
                 aurora.opacity(preferences.settings.backgroundIntensity * intensity)

@@ -160,6 +160,37 @@ struct ArtistPage: Decodable {
     func playlist(user: String, kind: String) async throws -> Playlist { try await request("users/\(segment(user))/playlists/\(segment(kind))") }
     func album(_ id: String) async throws -> Album { try await request("albums/\(segment(id))/with-tracks") }
     func artist(_ id: String) async throws -> ArtistPage { try await request("artists/\(segment(id))/brief-info") }
+
+    /// One user-driven step, using the provider's pager independently for own
+    /// releases and appearances. Don't replace either list with an empty result on failure.
+    func artistDiscography(_ id: String, current: ArtistDiscography) async throws -> ArtistDiscography {
+        let expected = generation
+        let direct = current.nextPage(for: .direct)
+        let appearances = current.nextPage(for: .appearances)
+        async let directResult = artistReleasePage(id, page: direct, feed: .direct)
+        async let appearancesResult = artistReleasePage(id, page: appearances, feed: .appearances)
+        let pages = await (directResult, appearancesResult)
+        try Task.checkCancellation()
+        guard generation == expected else { throw CancellationError() }
+        var result = current
+        if let direct {
+            if let value = pages.0 { result.receive(value, feed: .direct, requestedPage: direct) }
+            else { result.markFailed(.direct) }
+        }
+        if let appearances {
+            if let value = pages.1 { result.receive(value, feed: .appearances, requestedPage: appearances) }
+            else { result.markFailed(.appearances) }
+        }
+        return result
+    }
+
+    private func artistReleasePage(_ id: String, page: Int?, feed: ArtistReleaseFeed) async -> ArtistReleasePage? {
+        guard let page else { return nil }
+        // Parameters are the regular artist catalog endpoints' paging contract.
+        return try? await request("artists/\(segment(id))/\(feed.rawValue)", query: [
+            "page": String(page), "page-size": "20", "sort-by": "year",
+        ])
+    }
     func recommendations(user: String? = nil) async throws -> [RecommendationSection] {
         if let user {
             let landing: RecommendationLanding = try await request("landing3", query: ["blocks": "personalplaylists,new-releases,new-playlists,chart", "eitherUserId": user])
@@ -206,12 +237,17 @@ struct ArtistPage: Decodable {
             let qualities = audioQuality == .high ? ["hq", "nq"] : ["nq"]
             for quality in qualities {
                 for transport in ["raw", "encraw"] {
+                    try Task.checkCancellation()
                     do { return try await fileStream(for: track, transport: transport, quality: quality) }
                     catch is CancellationError { throw CancellationError() }
-                    catch { /* Try the next available quality/transport before download-info. */ }
+                    catch MusicError.rateLimited { throw MusicError.rateLimited }
+                    catch MusicError.unauthorized { throw MusicError.unauthorized }
+                    catch let error as URLError where error.code == .notConnectedToInternet { throw error }
+                    catch { try Task.checkCancellation() /* Other authorized transport/quality may be available. */ }
                 }
             }
         }
+        try Task.checkCancellation()
         struct Variant: Decodable {
             let codec: String; let bitrateInKbps: Int?; let preview: Bool?
             let downloadInfoUrl: String; let direct: Bool?

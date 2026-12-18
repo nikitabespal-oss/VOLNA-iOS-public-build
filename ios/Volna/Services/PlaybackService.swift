@@ -5,6 +5,10 @@ import UIKit
 
 enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused, ended, failed }
 
+private enum PlaybackPreparation: Equatable {
+    case selection, resume, manualRetry, automaticRetry
+}
+
 @MainActor final class PlaybackService: ObservableObject {
     @Published private(set) var track: Track?
     @Published private(set) var state: PlaybackState = .idle
@@ -33,6 +37,8 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     @Published private(set) var sleepDeadline: Date?
     private var sleepTask: Task<Void, Never>?
     private var preparation: Task<Void, Never>?
+    private var itemReadiness: Task<Void, Never>?
+    private var startupWatchdog: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
     private var tick: Any?
     private var playerObservation: NSKeyValueObservation?
@@ -43,7 +49,7 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     private var resumeAfterInterruption = false
     private var requestID = UUID()
     private var wantsToPlay = false
-    private var recoveryCount = 0
+    private var retryBudget = PlaybackRetryBudget()
     private var radioSession: String?
     private var radioSeeds = ["user:onyourwave"]
     private var radioBatches: [String: String] = [:]
@@ -58,6 +64,12 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     var isPlaybackRequested: Bool { wantsToPlay }
     var isPlaying: Bool { state == .playing || state == .buffering }
     var busy: Bool { state == .preparing || state == .buffering }
+    var loadingPlaybackLabel: String? {
+        guard busy else { return nil }
+        if advanceAfterRefill { return "Загружаем продолжение Волны…" }
+        if retryBudget.hasRetried { return "Обновляем поток…" }
+        return state == .preparing ? "Подключаем поток…" : "Загружаем аудио…"
+    }
 
     init(api: YandexAPI, preferences: AppPreferences? = nil, streamProvider: ((Track) async throws -> StreamDescriptor)? = nil,
          localStore: LocalPlaybackStore = LocalPlaybackStore()) {
@@ -83,9 +95,12 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         }
         playerObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in
-                guard let self, self.track != nil, self.state != .failed, self.state != .ended else { return }
+                guard let self, self.track != nil, self.clockReady, !self.advanceAfterRefill,
+                      self.player.currentItem?.status == .readyToPlay, self.state != .failed, self.state != .ended else { return }
+                guard self.wantsToPlay else { return }
                 switch self.player.timeControlStatus {
                 case .playing:
+                    self.startupWatchdog?.cancel(); self.startupWatchdog = nil
                     self.state = .playing
                     if !self.reportedStart {
                         self.reportedStart = true
@@ -93,7 +108,8 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
                         self.refillWaveIfNeeded()
                     }
                 case .waitingToPlayAtSpecifiedRate: self.state = .buffering
-                case .paused: if self.state != .preparing { self.state = .paused }
+                // Item replacement and seeking also report paused; neither cancels Play intent.
+                case .paused: break
                 @unknown default: break
                 }
                 self.updateNowPlaying()
@@ -203,6 +219,9 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         if queue.select(index) != nil { prepareCurrent(); refillWaveIfNeeded() }
     }
     func next(automatic: Bool = false) {
+        advance(automatic: automatic, autoplay: true)
+    }
+    private func advance(automatic: Bool = false, autoplay: Bool) {
         guard !advanceAfterRefill else { return }
         reportRadio(automatic ? "trackFinished" : "skip", song: track, played: listenedSeconds)
         if automatic, !preferences.settings.autoAdvance, queue.repeatMode != .one {
@@ -211,14 +230,14 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         guard queue.next(automatic: automatic) != nil else {
             if isWave {
                 advanceAfterRefill = true
-                player.pause(); state = .buffering
+                player.pause(); wantsToPlay = autoplay; state = autoplay ? .buffering : .paused
                 refillWaveIfNeeded(force: true)
                 return
             }
-            if automatic { player.pause(); state = .ended; updateNowPlaying(); checkpoint(force: true) }
+            if automatic { player.pause(); wantsToPlay = false; state = .ended; updateNowPlaying(); checkpoint(force: true) }
             return
         }
-        prepareCurrent(); refillWaveIfNeeded()
+        prepareCurrent(autoplay: autoplay); refillWaveIfNeeded()
     }
     func previous(restartCurrent: Bool = true) {
         if restartCurrent, position > 3 { seek(to: 0); return }
@@ -229,32 +248,38 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         let resume = wantsToPlay && state != .ended
         switch intent {
         case .next:
-            next()
-            if !resume { pause() }
+            advance(autoplay: resume)
             return
         case .previous:
             guard queue.index > 0 || queue.repeatMode == .all else { return }
             guard queue.previous() != nil else { return }
         }
         reportRadio("skip", song: track, played: listenedSeconds)
-        prepareCurrent()
-        if !resume { pause() }
+        prepareCurrent(autoplay: resume)
     }
     func toggle() {
-        if isPlaying || state == .preparing { pause() }
-        else if state == .failed { retryCurrent() }
-        else if track != nil, player.currentItem == nil { prepareCurrent(resumeAt: position) }
-        else if track != nil {
-            do {
-                wantsToPlay = true
-                try AVAudioSession.sharedInstance().setActive(true)
-                if state == .ended { seek(to: 0) }
-                state = .buffering
-                player.play()
-            } catch { fail("Не удалось включить аудио на iPhone.") }
-        }
+        if wantsToPlay { pause() } else { requestPlay() }
     }
-    func pause() { wantsToPlay = false; resumeAfterInterruption = false; player.pause(); state = .paused; updateNowPlaying(); checkpoint(force: true) }
+    private func requestPlay() {
+        if wantsToPlay { return }
+        if advanceAfterRefill || (isWave && waveLoading && track == nil) {
+            wantsToPlay = true; state = .buffering; return
+        }
+        guard track != nil else { return }
+        if state == .failed || state == .ended { retryCurrent(); return }
+        guard clockReady, player.currentItem?.status == .readyToPlay else {
+            prepareCurrent(resumeAt: position, reason: .resume); return
+        }
+        wantsToPlay = true
+        startReadyItem(request: requestID)
+    }
+    func pause() {
+        wantsToPlay = false; resumeAfterInterruption = false
+        startupWatchdog?.cancel(); startupWatchdog = nil
+        if !clockReady { cancelAttempt() }
+        player.pause()
+        if track != nil || isWave { state = .paused; updateNowPlaying(); checkpoint(force: true) }
+    }
     func presentationPosition() -> Double {
         guard clockReady, player.currentItem != nil else { return position }
         let time = player.currentTime().seconds
@@ -278,47 +303,61 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         checkpoint(force: true)
     }
     func stop(clearSleepTimer: Bool = true) {
-        checkpoint(force: true); clockReady = false
+        checkpoint(force: true)
         if clearSleepTimer { setSleepTimer(minutes: nil) }
         reportRadio("skip", song: track, played: listenedSeconds)
         clearRadio()
-        preparation?.cancel(); artworkTask?.cancel(); requestID = UUID()
-        player.pause(); player.replaceCurrentItem(with: nil)
-        clearTemporaryAudio()
+        cancelAttempt(); artworkTask?.cancel()
         track = nil; position = 0; duration = 0; state = .idle; preview = false
         queue.replace([]); errorMessage = nil; resumeAfterInterruption = false
         wantsToPlay = false
-        clearItemNotifications(); itemObservation = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         updateCommandAvailability()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
-    private func prepareCurrent(resumeAt: Double = 0, recovering: Bool = false) {
-        guard let song = queue.current else { return }
-        clockReady = false
-        preparation?.cancel(); artworkTask?.cancel(); clearItemNotifications(); itemObservation = nil
+    private func cancelAttempt() {
+        requestID = UUID(); clockReady = false
+        preparation?.cancel(); preparation = nil
+        itemReadiness?.cancel(); itemReadiness = nil
+        startupWatchdog?.cancel(); startupWatchdog = nil
+        clearItemNotifications(); itemObservation = nil
         player.pause(); player.replaceCurrentItem(with: nil)
         clearTemporaryAudio()
-        requestID = UUID(); let expected = requestID
-        track = song; position = resumeAt; duration = song.duration; preview = false; state = .preparing; errorMessage = nil
-        wantsToPlay = true
-        if !recovering { reportedStart = false; listenedSeconds = 0 }
+    }
+
+    private func prepareCurrent(resumeAt: Double = 0, reason: PlaybackPreparation = .selection, autoplay: Bool = true) {
+        guard let song = queue.current else { return }
+        cancelAttempt(); artworkTask?.cancel()
+        let expected = requestID
+        let session = api.sessionIdentity
+        if reason == .selection { reportedStart = false; listenedSeconds = 0 }
+        if reason != .automaticRetry { retryBudget = PlaybackRetryBudget() }
+        track = song; position = resumeAt; duration = song.duration; preview = false
+        wantsToPlay = autoplay; state = autoplay ? .preparing : .paused; errorMessage = nil
         lastTick = ProcessInfo.processInfo.systemUptime
-        if !recovering { recoveryCount = 0 }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         updateNowPlaying(); updateCommandAvailability()
         checkpoint(force: true)
+        loadLockScreenArtwork(song, request: expected)
+        guard autoplay else { return }
+        armStartupWatchdog(request: expected, seconds: 26)
         preparation = Task { [weak self] in
             guard let self else { return }
             let background = UIApplication.shared.beginBackgroundTask(withName: "VOLNA audio") { [weak self] in
                 Task { @MainActor in
                     guard let self, expected == self.requestID else { return }
-                    self.preparation?.cancel()
-                    self.fail("Подготовка аудио заняла слишком долго. Нажми play, чтобы повторить.")
+                    // The system is ending our background time; do not start a new task here.
+                    self.fail("Подготовка аудио прервалась в фоне. Открой VOLNA и повтори запуск.")
                 }
             }
-            defer { if background != .invalid { UIApplication.shared.endBackgroundTask(background) } }
+            defer {
+                if expected == requestID { preparation = nil }
+                if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+            }
             do {
+                if reason == .automaticRetry { try await Task.sleep(nanoseconds: 350_000_000) }
+                try Task.checkCancellation()
+                guard expected == requestID, session == api.sessionIdentity, wantsToPlay else { return }
                 let stream: StreamDescriptor
                 if let streamProvider { stream = try await streamProvider(song) }
                 else if song.id.value.hasPrefix("demo-") {
@@ -327,50 +366,100 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
                 } else { stream = try await api.stream(for: song) }
                 var installedStream = false
                 defer {
-                    if stream.temporary, !installedStream || Task.isCancelled || expected != requestID { try? FileManager.default.removeItem(at: stream.url) }
+                    if stream.temporary, !installedStream { try? FileManager.default.removeItem(at: stream.url) }
                 }
                 try Task.checkCancellation()
-                guard expected == requestID else { return }
-                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
-                try AVAudioSession.sharedInstance().setActive(true)
+                guard expected == requestID, session == api.sessionIdentity, wantsToPlay else { return }
                 preview = stream.preview
                 temporaryAudio = stream.temporary ? stream.url : nil
                 let item = AVPlayerItem(url: stream.url)
-                item.preferredForwardBufferDuration = 2
-                itemObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+                itemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
                     Task { @MainActor in
-                        guard let self, expected == self.requestID else { return }
-                        if item.status == .failed { self.recover(request: expected) }
+                        self?.observeCurrentItem(item, request: expected, resumeAt: resumeAt)
                     }
                 }
                 itemNotifications.append(NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-                    Task { @MainActor in guard let self, expected == self.requestID else { return }; self.handleEndOfItem() }
+                    Task { @MainActor in
+                        guard let self, expected == self.requestID, self.clockReady, self.player.currentItem === item else { return }
+                        self.handleEndOfItem()
+                    }
                 })
-                itemNotifications.append(NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-                    Task { @MainActor in guard let self, expected == self.requestID else { return }; self.recover(request: expected) }
+                itemNotifications.append(NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] note in
+                    let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+                    Task { @MainActor in
+                        guard let self, expected == self.requestID, self.player.currentItem === item else { return }
+                        self.handleIssue(self.classify(error ?? item.error, item: item), request: expected)
+                    }
                 })
                 player.replaceCurrentItem(with: item)
                 installedStream = true
+                armStartupWatchdog(request: expected, seconds: 16)
+                observeCurrentItem(item, request: expected, resumeAt: resumeAt)
+            } catch is CancellationError {} catch {
+                guard !Task.isCancelled, expected == requestID, session == api.sessionIdentity else { return }
+                handleIssue(classify(error), request: expected)
+            }
+        }
+    }
+
+    private func observeCurrentItem(_ item: AVPlayerItem, request: UUID, resumeAt: Double) {
+        guard request == requestID, player.currentItem === item, wantsToPlay else { return }
+        switch item.status {
+        case .failed:
+            handleIssue(classify(item.error, item: item), request: request)
+        case .readyToPlay:
+            guard !clockReady, itemReadiness == nil else { return }
+            itemReadiness = Task { [weak self] in
+                guard let self else { return }
+                defer { if request == requestID { itemReadiness = nil } }
+                guard !Task.isCancelled, request == requestID, player.currentItem === item, wantsToPlay else { return }
                 if resumeAt > 0 {
                     // A marker from a full rendition must not silently skip a newly restricted preview.
-                    let mediaDuration = try? await item.asset.load(.duration)
-                    try Task.checkCancellation()
-                    guard expected == requestID else { return }
-                    let end = (mediaDuration?.seconds).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+                    let knownDuration = item.duration.seconds
+                    var end = knownDuration.isFinite && knownDuration > 0 ? knownDuration : nil
+                    if end == nil, let mediaDuration = try? await item.asset.load(.duration), mediaDuration.seconds.isFinite, mediaDuration.seconds > 0 {
+                        end = mediaDuration.seconds
+                    }
+                    guard !Task.isCancelled, request == requestID, player.currentItem === item, wantsToPlay else { return }
                     let target = (end.map { resumeAt >= $0 } ?? preview) ? 0 : resumeAt
                     position = target
-                    _ = await player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
-                    try Task.checkCancellation()
-                    guard expected == requestID else { return }
+                    if target > 0 {
+                        let moved = await player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+                        guard !Task.isCancelled, request == requestID, player.currentItem === item, wantsToPlay else { return }
+                        guard moved else { handleIssue(.transient, request: request); return }
+                    }
                 }
+                let readyDuration = item.duration.seconds
+                if readyDuration.isFinite, readyDuration > 0 { duration = readyDuration }
                 clockReady = true
-                if wantsToPlay { player.playImmediately(atRate: 1) } else { state = .paused }
                 checkpoint(force: true)
-                loadLockScreenArtwork(song, request: expected)
-            } catch is CancellationError {} catch {
-                guard expected == requestID else { return }
-                fail(error.localizedDescription)
+                startReadyItem(request: request)
             }
+        default: break
+        }
+    }
+
+    private func startReadyItem(request: UUID) {
+        guard request == requestID, clockReady, wantsToPlay, player.currentItem?.status == .readyToPlay else { return }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
+            try AVAudioSession.sharedInstance().setActive(true)
+            state = .buffering; updateNowPlaying()
+            armStartupWatchdog(request: request, seconds: 16)
+            // Unlike playImmediately, normal Play lets the player wait for sufficient data.
+            player.play()
+        } catch { handleIssue(.device, request: request) }
+    }
+
+    private func armStartupWatchdog(request: UUID, seconds: UInt64) {
+        startupWatchdog?.cancel()
+        startupWatchdog = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: seconds * 1_000_000_000) } catch { return }
+            guard let self, request == self.requestID, self.wantsToPlay else { return }
+            if self.player.timeControlStatus == .playing { return }
+            let item = self.player.currentItem
+            let logged = self.providerHTTPStatus(item).map(PlaybackStartupIssue.http)
+            self.handleIssue(logged ?? .transient, request: request)
         }
     }
 
@@ -378,6 +467,7 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
         let played = Array(queue.tracks.suffix(80).map(\.playbackID))
         stop(clearSleepTimer: false)
         isWave = true; waveLoading = true; radioSeeds = seeds
+        wantsToPlay = true; state = .preparing
         let expected = radioGeneration
         radioTask = Task { [weak self] in
             guard let self else { return }
@@ -399,11 +489,11 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
                 queue.replace(batch.tracks)
                 queue.repeatMode = .off
                 reportRadio("radioStarted")
-                prepareCurrent()
+                prepareCurrent(autoplay: wantsToPlay)
             } catch is CancellationError {} catch {
                 guard expected == radioGeneration else { return }
                 errorMessage = "Моя волна: " + error.localizedDescription
-                state = .failed; isWave = false
+                wantsToPlay = false; state = .failed; isWave = false
             }
         }
     }
@@ -413,19 +503,18 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
             if track != nil { retryCurrent() } else { startWave(seeds: seeds) }
             return
         }
-        if waveLoading && track == nil { return }
+        if waveLoading && track == nil { requestPlay(); return }
         if state == .preparing || state == .buffering {
-            wantsToPlay = true
-            if player.currentItem != nil { player.playImmediately(atRate: 1) }
+            requestPlay()
             return
         }
         toggle()
     }
     func retryCurrent() {
-        guard track != nil, queue.current != nil else { return }
+        guard track != nil, queue.current != nil, !busy else { return }
         advanceAfterRefill = false
         let resume = duration > 0 && position >= duration - 0.5 ? 0 : position
-        prepareCurrent(resumeAt: resume)
+        prepareCurrent(resumeAt: resume, reason: .manualRetry)
     }
     func waveLike(_ song: Track, liked: Bool) { reportRadio(liked ? "like" : "unlike", song: song) }
     func setSleepTimer(minutes: Int?) {
@@ -485,37 +574,95 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
                 if advanceAfterRefill {
                     advanceAfterRefill = false
                     let resume = wantsToPlay
-                    if queue.next() != nil { prepareCurrent(); if !resume { pause() } }
+                    if queue.next() != nil { prepareCurrent(autoplay: resume) }
                 }
                 updateCommandAvailability()
             } catch is CancellationError {} catch {
                 guard expected == radioGeneration else { return }
                 errorMessage = "Не удалось продолжить волну: " + error.localizedDescription
-                if advanceAfterRefill { advanceAfterRefill = false; player.pause(); state = .failed }
+                if advanceAfterRefill { advanceAfterRefill = false; player.pause(); wantsToPlay = false; state = .failed }
             }
         }
     }
     // A preview or truncated response is not a completed song. Keep the queue position.
     func handleEndOfItem() {
-        guard let song = track, state != .failed, state != .ended else { return }
+        guard wantsToPlay, let song = track, state != .failed, state != .ended else { return }
         let actualDuration = player.currentItem?.duration.seconds ?? duration
         switch PlaybackCompletionPolicy.result(expected: song.duration, actual: actualDuration, preview: preview) {
         case .complete: next(automatic: true)
         case .preview:
             fail("Доступен только фрагмент. Трек оставлен в плеере — можно повторить или переключить вручную.")
         case .truncated:
-            recover(request: requestID)
+            handleIssue(.transient, request: requestID)
         }
     }
-    private func recover(request: UUID) {
-        guard request == requestID else { return }
-        guard wantsToPlay, recoveryCount < 1 else {
-            fail("Воспроизведение прервалось. Нажми play, чтобы попробовать снова."); return
-        }
-        recoveryCount += 1
-        prepareCurrent(resumeAt: position, recovering: true)
+
+    private func providerHTTPStatus(_ item: AVPlayerItem?) -> Int? {
+        guard let status = item?.errorLog()?.events.last?.errorStatusCode, (400...599).contains(status) else { return nil }
+        return status
     }
-    private func fail(_ message: String) { player.pause(); wantsToPlay = false; state = .failed; errorMessage = message; updateNowPlaying() }
+
+    private func classify(_ error: Error?, item: AVPlayerItem? = nil, depth: Int = 0) -> PlaybackStartupIssue {
+        if let status = providerHTTPStatus(item) { return .http(status) }
+        guard let error else { return item == nil ? .unavailable : .transient }
+        if error is CancellationError { return .cancelled }
+        if let music = error as? MusicError {
+            switch music {
+            case .unauthorized, .auth: return .unauthorized
+            case .forbidden: return .forbidden
+            case .rateLimited: return .rateLimited
+            case .http(let status): return .http(status)
+            case .unavailable, .noLyrics: return .unavailable
+            case .invalidResponse: return .unsupported
+            }
+        }
+        let detail = error as NSError
+        if let network = error as? URLError { return .network(network.code) }
+        if detail.domain == AVFoundationErrorDomain {
+            switch detail.code {
+            case AVError.Code.contentIsNotAuthorized.rawValue: return .forbidden
+            case AVError.Code.decoderNotFound.rawValue, AVError.Code.fileFormatNotRecognized.rawValue,
+                 AVError.Code.formatUnsupported.rawValue: return .unsupported
+            case AVError.Code.mediaServicesWereReset.rawValue: return .device
+            default: break
+            }
+        }
+        if depth < 3, let underlying = detail.userInfo[NSUnderlyingErrorKey] as? Error {
+            let result = classify(underlying, depth: depth + 1)
+            if result != .unavailable { return result }
+        }
+        if detail.domain == AVFoundationErrorDomain, item != nil {
+            switch detail.code {
+            case AVError.Code.failedToLoadMediaData.rawValue, AVError.Code.failedToLoadSampleData.rawValue,
+                 AVError.Code.serverIncorrectlyConfigured.rawValue: return .transient
+            default: break
+            }
+        }
+        return .unavailable
+    }
+
+    private func handleIssue(_ issue: PlaybackStartupIssue, request: UUID) {
+        guard request == requestID, wantsToPlay else { return }
+        if retryBudget.take(issue, activeIntent: wantsToPlay) {
+            prepareCurrent(resumeAt: presentationPosition(), reason: .automaticRetry)
+            return
+        }
+        switch issue {
+        case .cancelled: pause()
+        case .offline: fail("Нет подключения к интернету. Проверь сеть и повтори запуск.")
+        case .unauthorized: fail("Сессия Яндекса завершилась. Войди снова, чтобы слушать.")
+        case .forbidden: fail("Яндекс не предоставил этому аккаунту доступ к записи.")
+        case .rateLimited: fail("Яндекс временно ограничил запросы. Попробуй немного позже.")
+        case .unsupported: fail("Не удалось прочитать этот аудиопоток. Можно повторить запуск или выбрать другой трек.")
+        case .device: fail("iPhone не смог включить аудио. Проверь устройство вывода и повтори запуск.")
+        case .transient: fail("Не удалось запустить поток даже после переподключения. Трек остался в плеере.")
+        case .unavailable: fail("Не удалось открыть аудио этого трека. Можно повторить или выбрать другой.")
+        }
+    }
+    private func fail(_ message: String) {
+        wantsToPlay = false; cancelAttempt(); state = .failed; errorMessage = message
+        updateNowPlaying(); checkpoint(force: true)
+    }
     private func clearItemNotifications() { itemNotifications.forEach(NotificationCenter.default.removeObserver); itemNotifications.removeAll() }
     private func clearTemporaryAudio() {
         if let temporaryAudio { try? FileManager.default.removeItem(at: temporaryAudio) }
@@ -550,13 +697,13 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
             Task { @MainActor in
                 guard let self, let raw, let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
                 if type == .began {
-                    self.resumeAfterInterruption = self.isPlaying || self.state == .preparing
-                    self.wantsToPlay = false
-                    self.player.pause(); self.state = .paused; self.updateNowPlaying()
+                    let resume = self.wantsToPlay
+                    self.pause()
+                    self.resumeAfterInterruption = resume
                 } else {
                     let shouldResume = self.resumeAfterInterruption && AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
                     self.resumeAfterInterruption = false
-                    if shouldResume { self.toggle() }
+                    if shouldResume { self.requestPlay() }
                 }
             }
         })
@@ -567,7 +714,7 @@ enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused
     }
     private func configureCommands() {
         let center = MPRemoteCommandCenter.shared()
-        commands.append((center.playCommand, center.playCommand.addTarget { [weak self] _ in Task { @MainActor in if self?.isPlaying == false { self?.toggle() } }; return .success }))
+        commands.append((center.playCommand, center.playCommand.addTarget { [weak self] _ in Task { @MainActor in self?.requestPlay() }; return .success }))
         commands.append((center.pauseCommand, center.pauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.pause() }; return .success }))
         commands.append((center.togglePlayPauseCommand, center.togglePlayPauseCommand.addTarget { [weak self] _ in Task { @MainActor in self?.toggle() }; return .success }))
         commands.append((center.nextTrackCommand, center.nextTrackCommand.addTarget { [weak self] _ in Task { @MainActor in self?.next() }; return .success }))

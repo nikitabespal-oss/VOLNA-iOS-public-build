@@ -7,8 +7,11 @@ struct ArtistSelectionList: View {
         List(artists) { artist in
             NavigationLink(value: MusicRoute.artist(artist.id.value)) {
                 HStack(spacing: 14) {
-                    ArtworkView(url: artist.artworkURL, seed: artist.id.value, radius: 24).frame(width: 48, height: 48)
-                    Text(artist.name).font(.headline)
+                    ArtistPortrait(artist: artist, radius: 11).frame(width: 50, height: 50)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(artist.name).font(.headline)
+                        Text("Страница артиста").font(.caption).foregroundStyle(.secondary)
+                    }
                 }.padding(.vertical, 6)
             }.accessibilityIdentifier("choose-artist-" + artist.id.value)
         }.scrollContentBackground(.hidden).background(preferences.background).navigationTitle("Исполнители")

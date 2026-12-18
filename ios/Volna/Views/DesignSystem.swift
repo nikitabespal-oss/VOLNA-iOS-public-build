@@ -49,17 +49,18 @@ struct GlassSurface: ViewModifier {
 
 enum MusicRoute: Hashable { case artist(String), album(String), playlist(user: String, kind: String), likes }
 
-struct ArtworkView: View {
+@MainActor struct ArtworkView: View {
     @EnvironmentObject private var preferences: AppPreferences
     let url: URL?
     var seed = "volna"
     var radius: CGFloat? = nil
+    var maxDecodePixels: CGFloat = 1024
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 fallback
                 if let url {
-                    AsyncImage(url: url) { image in image.resizable().scaledToFill() } placeholder: { Color.clear }
+                    CachedCoverImage(url: url, maxDecodePixels: maxDecodePixels)
                 } else if seed.hasPrefix("demo-") {
                     Image("DemoCover").resizable().scaledToFill()
                         .hueRotation(.degrees(seed == "demo-2" ? 55 : seed == "demo-3" ? 160 : 0))
@@ -79,6 +80,58 @@ struct ArtworkView: View {
         }
     }
     private var hue: Double { Double(seed.utf8.reduce(0) { ($0 + Int($1)) % 360 }) / 360 }
+}
+
+/// An unadorned cover layer for callers that supply their own fallback or mask.
+@MainActor struct CachedCoverImage: View {
+    @Environment(\.displayScale) private var displayScale
+    let url: URL
+    var maxDecodePixels: CGFloat = 1024
+
+    var body: some View {
+        GeometryReader { geometry in
+            let pixels = min(maxDecodePixels, max(geometry.size.width, geometry.size.height) * displayScale)
+            LoadedArtwork(request: ArtworkRequest(url: url, displayPixels: pixels))
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped()
+        }
+    }
+}
+
+@MainActor private struct LoadedArtwork: View {
+    @EnvironmentObject private var preferences: AppPreferences
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var displayed: (request: ArtworkRequest, bitmap: ArtworkBitmap)?
+    let request: ArtworkRequest
+
+    private var bitmap: ArtworkBitmap? {
+        // Never paint a previous song's cover into a reused cell. Keep a smaller
+        // cached version of the same cover while its larger variant is decoded.
+        ArtworkRepository.shared.cached(request)
+            ?? (displayed?.request.url == request.url ? displayed?.bitmap : nil)
+    }
+
+    var body: some View {
+        ZStack {
+            if let bitmap {
+                Image(decorative: bitmap.image, scale: 1, orientation: .up)
+                    .resizable().scaledToFill().transition(.opacity)
+            }
+        }
+        .task(id: request) {
+            if let cached = ArtworkRepository.shared.cached(request) {
+                displayed = (request, cached)
+                return
+            }
+            do {
+                let loaded = try await ArtworkRepository.shared.bitmap(for: request)
+                guard !Task.isCancelled else { return }
+                let motion = VolnaMotion(system: reduceMotion, app: preferences.settings.reduceAnimations)
+                let reveal = displayed?.request.url != request.url
+                withAnimation(reveal ? motion.cover : nil) { displayed = (request, loaded) }
+            } catch { /* Leave the fallback in place when a cover is missing. */ }
+        }
+    }
 }
 
 struct RoundButton: View {

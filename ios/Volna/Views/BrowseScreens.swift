@@ -391,18 +391,13 @@ struct SearchScreen: View {
                 else {
                     if !result.artists.isEmpty {
                         Text("Артисты").font(.title2.bold())
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 18) {
-                                ForEach(result.artists) { artist in
-                                    NavigationLink(value: MusicRoute.artist(artist.id.value)) {
-                                        VStack(spacing: 9) {
-                                            ArtworkView(url: artist.artworkURL, seed: artist.id.value, radius: 65).frame(width: 120, height: 120)
-                                            Text(artist.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                        }.frame(width: 120)
-                                    }.buttonStyle(.plain)
-                                }
+                        if filter == .artist {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 14)], spacing: 14) {
+                                ForEach(result.artists) { artist in ArtistCard(artist: artist) }
                             }
-                        }.fullWidthCarousel()
+                        } else {
+                            ArtistCardShelf(artists: result.artists)
+                        }
                     }
                     if !result.tracks.isEmpty {
                         Text("Треки").font(.title2.bold())
@@ -452,7 +447,14 @@ struct SearchScreen: View {
             if !more { try await Task.sleep(nanoseconds: 350_000_000) }
             try Task.checkCancellation()
             if model.isDemo {
-                result.tracks = Demo.tracks.filter { text.isEmpty || $0.title.localizedCaseInsensitiveContains(text) || $0.artistName.localizedCaseInsensitiveContains(text) }
+                var demo = SearchPage()
+                if filter == .all || filter == .track {
+                    demo.tracks = Demo.tracks.filter { text.isEmpty || $0.title.localizedCaseInsensitiveContains(text) || $0.artistName.localizedCaseInsensitiveContains(text) }
+                }
+                if filter == .all || filter == .artist {
+                    demo.artists = ArtistDemoCatalog.artists.filter { text.isEmpty || $0.name.localizedCaseInsensitiveContains(text) }
+                }
+                result = demo
                 return
             }
             if let url = URL(string: text), let link = MusicLink(url: url) {
