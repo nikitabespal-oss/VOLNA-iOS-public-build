@@ -95,7 +95,7 @@ import SwiftUI
     private func reload() async { await browser.load(id: id, api: model.api, isDemo: model.isDemo) }
 
     private func profileContent(_ page: ArtistPage) -> some View {
-        VStack(alignment: .leading, spacing: 26) {
+        VStack(alignment: .leading, spacing: 19) {
             ArtistHero(artist: page.artist, isDemo: model.isDemo)
             VStack(alignment: .leading, spacing: 27) {
                 artistActions(page)
@@ -106,10 +106,10 @@ import SwiftUI
                 if let latest = browser.catalog.latestRelease {
                     ArtistFeaturedRelease(album: latest, certain: browser.catalog.latestReleaseIsCertain)
                 }
+                discographyPreview(page.artist)
                 if let tracks = page.popularTracks, !tracks.isEmpty {
                     popularTracks(tracks)
                 }
-                discographyPreview(page.artist)
                 if let similar = page.similarArtists, !similar.isEmpty {
                     ArtistSectionTitle(kicker: "Открытия", title: "Похожие артисты")
                     ArtistCardShelf(artists: similar)
@@ -126,15 +126,15 @@ import SwiftUI
         return HStack(spacing: 10) {
             Button { model.play(tracks) } label: {
                 Label("Слушать", systemImage: "play.fill").font(.headline.weight(.semibold))
-                    .foregroundStyle(.black).frame(maxWidth: .infinity, minHeight: 52)
-                    .padding(.horizontal, 12).background(.white, in: Capsule())
+                    .foregroundStyle(.black).frame(maxWidth: .infinity, minHeight: 50)
+                    .padding(.horizontal, 12).background(EditorialCatalogInk.paper, in: RoundedRectangle(cornerRadius: 15))
             }.buttonStyle(ArtistPressStyle()).disabled(tracks.isEmpty).opacity(tracks.isEmpty ? 0.45 : 1)
                 .accessibilityIdentifier("artist-play-top-tracks")
             if !model.isDemo, !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) }),
                let url = URL(string: "https://music.yandex.ru/artist/\(id)") {
                 ShareLink(item: url) {
-                    Image(systemName: "square.and.arrow.up").font(.headline).frame(width: 52, height: 52)
-                        .background(.white.opacity(0.08), in: Circle())
+                    Image(systemName: "square.and.arrow.up").font(.headline).frame(width: 50, height: 50)
+                        .background(EditorialCatalogInk.surface, in: RoundedRectangle(cornerRadius: 15))
                 }.buttonStyle(ArtistPressStyle()).accessibilityLabel("Поделиться страницей артиста")
             }
         }
@@ -142,10 +142,11 @@ import SwiftUI
 
     private func popularTracks(_ tracks: [Track]) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            ArtistSectionTitle(kicker: "С чего начать", title: "Популярное")
-            LazyVStack(spacing: 8) {
+            ArtistSectionTitle(kicker: "Треки", title: "Популярное")
+            LazyVStack(spacing: 0) {
                 ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
                     TrackRow(track: track) { model.play(tracks, at: index) }
+                    EditorialCatalogRule()
                 }
             }
         }.accessibilityIdentifier("artist-top-tracks")
@@ -157,21 +158,24 @@ import SwiftUI
         let shelf = Array(current.filter { $0.id != latestID }.prefix(8))
         let guestIDs = artistGuestIDs(browser.catalog)
         return VStack(alignment: .leading, spacing: 13) {
-            HStack(alignment: .center, spacing: 12) {
-                ArtistSectionTitle(kicker: "Каталог", title: "Релизы")
-                Spacer(minLength: 0)
-                NavigationLink {
-                    ArtistDiscographyScreen(artist: artist, browser: browser)
-                } label: {
-                    Label("Все релизы", systemImage: "arrow.right")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 9).frame(minHeight: 44)
-                }.buttonStyle(ArtistPressStyle()).accessibilityIdentifier("artist-all-releases")
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    ArtistSectionTitle(kicker: "Каталог", title: "Релизы")
+                    allReleasesLink(artist)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    ArtistSectionTitle(kicker: "Каталог", title: "Релизы")
+                    allReleasesLink(artist)
+                }
             }
             if browser.loadingReleases, current.isEmpty {
                 AlbumSkeletonRow()
-            } else if current.isEmpty, !browser.catalog.needsMore, !browser.catalog.isPartial {
-                ArtistInfoCard(icon: "record.circle", title: "Релизов пока нет", detail: "Здесь появятся записи, доступные в каталоге.")
+            } else if current.isEmpty, !browser.catalog.needsMore {
+                if browser.catalog.isPartial {
+                    ArtistInfoCard(icon: "record.circle", title: "Данных о релизах пока нет", detail: "Площадка вернула неполный каталог.")
+                } else {
+                    ArtistInfoCard(icon: "record.circle", title: "Релизов пока нет", detail: "Здесь появятся записи, доступные в каталоге.")
+                }
             } else if shelf.isEmpty, !current.isEmpty {
                 Text("Пока в каталоге один релиз. Он показан выше.").font(.subheadline).foregroundStyle(.secondary)
             } else if !shelf.isEmpty {
@@ -198,6 +202,18 @@ import SwiftUI
                 }.buttonStyle(ArtistPressStyle())
             }
         }
+    }
+
+    private func allReleasesLink(_ artist: Artist) -> some View {
+        NavigationLink {
+            ArtistDiscographyScreen(artist: artist, browser: browser)
+        } label: {
+            Label("Все релизы", systemImage: "arrow.up.right")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(preferences.accent)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minHeight: 44)
+        }.buttonStyle(ArtistPressStyle()).accessibilityIdentifier("artist-all-releases")
     }
 
     private func artistBio(_ bio: String) -> some View {
@@ -253,7 +269,7 @@ import SwiftUI
         let guestIDs = artistGuestIDs(browser.catalog)
         TrackingScrollView(isDetail: true) {
             VStack(alignment: .leading, spacing: 19) {
-                ArtistSectionTitle(kicker: artist.name, title: "Все релизы")
+                EditorialCatalogHeading(title: "Дискография", eyebrow: artist.name, isMasthead: true)
                 catalogControls
                 filters
                 catalogStatus
@@ -290,12 +306,14 @@ import SwiftUI
         HStack(spacing: 9) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Найти релиз", text: $query).submitLabel(.search)
-                .accessibilityIdentifier("artist-release-search")
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                .accessibilityLabel("Найти релиз").accessibilityIdentifier("artist-release-search")
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 34, height: 44) }
                     .buttonStyle(.plain).accessibilityLabel("Очистить поиск релизов")
             }
-        }.padding(.horizontal, 12).frame(minHeight: 47).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
+        }.padding(.horizontal, 12).frame(minHeight: 47)
+            .background(EditorialCatalogInk.surface, in: RoundedRectangle(cornerRadius: 11))
     }
 
     private var sortMenu: some View {
@@ -306,25 +324,30 @@ import SwiftUI
         } label: {
             Label(sorting.artistTitle, systemImage: "arrow.up.arrow.down")
                 .font(.subheadline.weight(.semibold)).fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 11).frame(minHeight: 47).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
+                .padding(.horizontal, 11).frame(minHeight: 47)
+                .background(EditorialCatalogInk.surface, in: RoundedRectangle(cornerRadius: 11))
         }.accessibilityLabel("Сортировка: \(sorting.artistTitle)").accessibilityIdentifier("artist-release-sort")
     }
 
     private var filters: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: 19) {
                 ForEach(visibleFilters, id: \.self) { item in
                     Button { filter = item } label: {
-                        Text(item.artistTitle).font(.subheadline.weight(.semibold))
+                        Text(item.artistTitle).font(.subheadline.weight(item == filter ? .bold : .medium))
                             .fixedSize(horizontal: true, vertical: false)
-                            .foregroundStyle(item == filter ? Color.black : Color.primary)
-                            .padding(.horizontal, 15).frame(minHeight: 44)
-                            .background(item == filter ? Color.white : Color.white.opacity(0.075), in: Capsule())
+                            .foregroundStyle(item == filter ? EditorialCatalogInk.paper : EditorialCatalogInk.secondary)
+                            .frame(minWidth: 42, minHeight: 44)
+                            .overlay(alignment: .bottom) {
+                                Rectangle().fill(item == filter ? preferences.accent : .clear).frame(height: 2)
+                            }
+                            .contentShape(Rectangle())
                     }.buttonStyle(ArtistPressStyle())
                         .accessibilityAddTraits(item == filter ? [.isSelected] : [])
                 }
             }
         }.fullWidthCarousel()
+            .background(alignment: .bottom) { EditorialCatalogRule() }
     }
 
     private var catalogStatus: some View {
@@ -358,31 +381,17 @@ import SwiftUI
 private struct ArtistHero: View {
     let artist: Artist
     let isDemo: Bool
-    @ScaledMetric(relativeTo: .largeTitle) private var heading = 52.0
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            ArtistPortrait(artist: artist).frame(height: 336)
-            LinearGradient(stops: [
-                .init(color: .black.opacity(0.04), location: 0),
-                .init(color: .black.opacity(0.08), location: 0.34),
-                .init(color: .black.opacity(0.66), location: 0.78),
-                .init(color: .black.opacity(0.95), location: 1)
-            ], startPoint: .top, endPoint: .bottom)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Circle().fill(.white).frame(width: 5, height: 5).accessibilityHidden(true)
-                    Text(isDemo ? "ДЕМО · АРТИСТ" : "АРТИСТ").font(.caption.weight(.bold)).tracking(3)
-                }.foregroundStyle(.white.opacity(0.82))
-                Text(artist.name)
-                    .font(.system(size: min(heading, 82), weight: .heavy)).tracking(-1.6)
-                    .lineLimit(3).minimumScaleFactor(0.5).foregroundStyle(.white)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("artist-name-\(artist.id.value)")
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).padding(.bottom, 22)
+        VStack(alignment: .leading, spacing: 15) {
+            ArtistPortrait(artist: artist).frame(height: 282)
+                .overlay(alignment: .bottom) { EditorialCatalogRule() }
+            EditorialCatalogHeading(title: artist.name,
+                                    eyebrow: isDemo ? "Артист / Демо" : "Артист",
+                                    isMasthead: true,
+                                    titleIdentifier: "artist-name-\(artist.id.value)")
+                .pagePadding()
         }
-        .frame(maxWidth: .infinity)
-        .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.11)).frame(height: 1).accessibilityHidden(true) }
     }
 }
 
@@ -390,38 +399,44 @@ private struct ArtistFeaturedRelease: View {
     let album: Album
     let certain: Bool
     @Environment(\.dynamicTypeSize) private var dynamicType
+    @EnvironmentObject private var preferences: AppPreferences
 
     var body: some View {
-        NavigationLink(value: MusicRoute.album(album.id.value)) {
-            Group {
-                if dynamicType.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 15) { cover; details }
-                } else {
-                    HStack(alignment: .center, spacing: 15) { cover; details }
+        VStack(alignment: .leading, spacing: 10) {
+            EditorialCatalogRule()
+            EditorialCatalogOverline(title: certain ? "Новый релиз" : "Свежий по доступным данным")
+            NavigationLink(value: MusicRoute.album(album.id.value)) {
+                Group {
+                    if dynamicType.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 11) { cover; details }
+                    } else {
+                        HStack(alignment: .center, spacing: 14) { cover; details }
+                    }
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14).background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 22))
-                .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.13), lineWidth: 1) }
-        }.buttonStyle(ArtistPressStyle()).accessibilityElement(children: .combine)
-            .accessibilityIdentifier("artist-featured-release")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+            }.buttonStyle(ArtistPressStyle()).accessibilityElement(children: .combine)
+                .accessibilityIdentifier("artist-featured-release")
+        }
     }
 
     private var cover: some View {
-        ArtworkView(url: album.artworkURL, seed: album.id.value, radius: 11).frame(width: 82, height: 82)
+        EditorialCatalogArtwork(url: album.artworkURL, seed: album.id.value, maxDecodePixels: 450)
+            .frame(width: 92, height: 92)
     }
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(certain ? "Новый релиз" : "Свежий по доступным данным")
-                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             HStack(alignment: .center, spacing: 8) {
-                Text(album.title).font(.headline).lineLimit(3)
+                Text(album.title).font(.title3.weight(.bold)).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up.right").font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary).accessibilityHidden(true)
+                    .foregroundStyle(preferences.accent).accessibilityHidden(true)
             }
-            if let date = album.releaseDateLabel {
-                Text(date).font(.footnote).foregroundStyle(.secondary)
+            let metadata = [album.releaseTypeLabel, album.releaseDateLabel].compactMap { $0 }
+            if !metadata.isEmpty {
+                Text(metadata.joined(separator: " · ")).font(.footnote).foregroundStyle(EditorialCatalogInk.secondary)
             }
         }
     }
@@ -433,15 +448,13 @@ private struct ArtistReleaseCard: View {
 
     var body: some View {
         NavigationLink(value: MusicRoute.album(album.id.value)) {
-            VStack(alignment: .leading, spacing: 8) {
-                ArtworkView(url: album.artworkURL, seed: album.id.value, radius: 13)
-                    .aspectRatio(1, contentMode: .fit)
+            VStack(alignment: .leading, spacing: 7) {
+                EditorialCatalogArtwork(url: album.artworkURL, seed: album.id.value, maxDecodePixels: 680)
                 Text(album.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                 Text(album.releaseDateLabel.map { "\(category) · \($0)" } ?? category)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    .font(.caption).foregroundStyle(EditorialCatalogInk.secondary).lineLimit(2)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(8).background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 18))
-                .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.07), lineWidth: 1) }
+                .contentShape(Rectangle())
         }.buttonStyle(ArtistPressStyle()).accessibilityElement(children: .combine)
             .accessibilityIdentifier("artist-release-\(album.id.value)")
     }
@@ -456,7 +469,7 @@ private struct ArtistReleaseCard: View {
             ZStack {
                 ArtistPortraitFallback(name: artist.name)
                 if let url = artist.artworkURL {
-                    CachedCoverImage(url: url).saturation(0.78)
+                    CachedCoverImage(url: url)
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -471,20 +484,11 @@ private struct ArtistPortraitFallback: View {
         GeometryReader { geometry in
             let extent = min(geometry.size.width, geometry.size.height)
             ZStack {
-                LinearGradient(colors: [Color(white: 0.20), Color(white: 0.085), Color(white: 0.055)],
+                LinearGradient(colors: [Color(white: 0.18), EditorialCatalogInk.surface],
                                startPoint: .topTrailing, endPoint: .bottomLeading)
-                Canvas { context, size in
-                    let pivot = CGPoint(x: size.width * 0.57, y: size.height * 0.43)
-                    for index in 0..<8 {
-                        let radius = max(6, extent * (0.18 + CGFloat(index) * 0.063))
-                        let path = Path(ellipseIn: CGRect(x: pivot.x - radius, y: pivot.y - radius,
-                                                          width: radius * 2, height: radius * 2))
-                        context.stroke(path, with: .color(.white.opacity(index.isMultiple(of: 3) ? 0.14 : 0.065)), lineWidth: 1)
-                    }
-                }
-                Text(initials).font(.system(size: max(10, extent * 0.31), weight: .heavy, design: .monospaced))
-                    .tracking(-extent * 0.025).foregroundStyle(.white.opacity(0.74))
-                    .offset(y: -extent * 0.035)
+                Text(initials)
+                    .font(.system(size: max(10, extent * 0.31), weight: .semibold, design: .monospaced))
+                    .tracking(-extent * 0.025).foregroundStyle(EditorialCatalogInk.secondary)
             }
         }
     }
@@ -508,9 +512,7 @@ struct ArtistCard: View {
                     Image(systemName: "arrow.up.right").font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary).accessibilityHidden(true)
                 }.frame(maxWidth: .infinity, minHeight: 27, alignment: .leading)
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 17))
-                .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(.white.opacity(0.10), lineWidth: 1) }
+            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }.buttonStyle(ArtistPressStyle()).accessibilityElement(children: .combine)
             .accessibilityIdentifier("artist-card-\(artist.id.value)")
     }
@@ -530,11 +532,9 @@ struct ArtistCardShelf: View {
 private struct ArtistSectionTitle: View {
     let kicker: String
     let title: String
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(kicker.uppercased()).font(.caption2.weight(.bold)).tracking(2.2).foregroundStyle(.secondary)
-            Text(title).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
-        }
+        EditorialCatalogHeading(title: title, eyebrow: kicker)
     }
 }
 
@@ -542,13 +542,9 @@ private struct ArtistInfoCard: View {
     let icon: String
     let title: String
     let detail: String
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: icon).foregroundStyle(.secondary).accessibilityHidden(true)
-            Text(title).font(.headline)
-            Text(detail).font(.subheadline).foregroundStyle(.secondary)
-        }.padding(17).frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 18))
+        EditorialCatalogQuietState(title: title, detail: detail, icon: icon)
     }
 }
 
@@ -556,7 +552,7 @@ private struct ArtistLoadingScreen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             LinearGradient(colors: [.white.opacity(0.12), .white.opacity(0.035)], startPoint: .topTrailing, endPoint: .bottomLeading)
-                .frame(height: 336).overlay(alignment: .bottomLeading) {
+                .frame(height: 282).overlay(alignment: .bottomLeading) {
                     RoundedRectangle(cornerRadius: 16).fill(.white.opacity(0.09)).frame(width: 170, height: 38).padding(24)
                 }
             RoundedRectangle(cornerRadius: 26).fill(.white.opacity(0.08)).frame(height: 50).pagePadding()

@@ -50,9 +50,13 @@ jobs:
           codesign --force --sign - --timestamp=none "$APP"
           mkdir -p output/Payload
           cp -R "$APP" output/Payload/
+          VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Info.plist")
+          BUILD=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP/Info.plist")
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$BUILD" =~ ^[0-9]+$ ]]
           cd output
-          zip -qry VOLNA-0.5.0-unsigned.ipa Payload
-          shasum -a 256 VOLNA-0.5.0-unsigned.ipa > VOLNA-SHA256.txt
+          IPA="VOLNA-$VERSION-build-$BUILD-unsigned.ipa"
+          zip -qry "$IPA" Payload
+          shasum -a 256 "$IPA" > VOLNA-SHA256.txt
       - uses: actions/upload-artifact@v4
         if: steps.package.outcome == 'success'
         with:
@@ -67,13 +71,13 @@ jobs:
         working-directory: ios
         run: |
           xcodebuild -project Volna.xcodeproj -scheme Volna -configuration Release -destination "id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath sim-build CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" build-for-testing > simulator-build.log 2>&1 || { tail -160 simulator-build.log; exit 1; }
-      - name: Test native app on iPhone simulator
-        timeout-minutes: 18
-        working-directory: ios
+      - name: Start and install the simulator preview
+        timeout-minutes: 7
         run: |
           xcrun simctl boot "$SIMULATOR_ID" || true
           python3 -c 'import os,subprocess; subprocess.run(["xcrun","simctl","bootstatus",os.environ["SIMULATOR_ID"],"-b"],check=True,timeout=300)'
-          xcodebuild -project Volna.xcodeproj -scheme Volna -configuration Release -destination "id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath sim-build CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" test-without-building > simulator-tests.log 2>&1 || { tail -160 simulator-tests.log; exit 1; }
+          xcrun simctl install "$SIMULATOR_ID" ios/sim-build/Build/Products/Release-iphonesimulator/Volna.app
+
       - name: Capture actual screens
         timeout-minutes: 5
         if: always() && steps.simulator-build.outcome == 'success'
@@ -89,6 +93,18 @@ jobs:
           xcrun simctl launch --terminate-running-process "$SIMULATOR_ID" com.bespal.volna --demo --reset-settings --style-preview --screen player
           sleep 8
           xcrun simctl io "$SIMULATOR_ID" screenshot output/VOLNA-player-style.png
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.simulator-build.outcome == 'success'
+        with:
+          name: VOLNA-Simulator-Screens
+          path: output/*.png
+          retention-days: 7
+
+      - name: Test native app on iPhone simulator
+        timeout-minutes: 18
+        working-directory: ios
+        run: |
+          xcodebuild -project Volna.xcodeproj -scheme Volna -configuration Release -destination "id=$SIMULATOR_ID" -parallel-testing-enabled NO -derivedDataPath sim-build CODE_SIGNING_ALLOWED=NO ENABLE_TESTABILITY=YES ONLY_ACTIVE_ARCH=YES ARCHS="$(uname -m)" test-without-building > simulator-tests.log 2>&1 || { tail -160 simulator-tests.log; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

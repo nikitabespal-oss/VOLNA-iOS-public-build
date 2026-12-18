@@ -71,17 +71,26 @@ struct HomeScreen: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
-            VolnaMark().frame(width: 32, height: 34)
-            Spacer()
-            if model.isDemo { Text("ДЕМО").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
-            Button { homeLayoutPresented = true } label: {
-                Label("Конструктор", systemImage: "square.grid.2x2")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 12).frame(minHeight: 44).glassSurface(radius: 21)
-            }.buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(spacing: 11) {
+                VolnaMark().frame(width: 30, height: 32).accessibilityHidden(true)
+                VolnaBrowseKicker(title: "VOLNA")
+                Spacer(minLength: 4)
+                Button { homeLayoutPresented = true } label: {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .background(.white.opacity(0.06), in: Circle())
+                        .overlay { Circle().strokeBorder(VolnaBrowseInk.line, lineWidth: 1) }
+                }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Конструктор главной").accessibilityIdentifier("open-home-layout")
-        }.padding(.top, 14)
+            }
+            VolnaBrowseHeading(index: model.isDemo ? "01 / ЭФИР · ДЕМО" : "01 / ЭФИР",
+                              title: "Твой эфир",
+                              subtitle: model.isDemo ? "Демонстрационная коллекция" : "Волна и музыка, к которой хочется вернуться")
+        }
+        .padding(.top, 9)
     }
 
     @ViewBuilder private func sectionContent(_ section: HomeSection) -> some View {
@@ -101,18 +110,34 @@ struct HomeScreen: View {
     }
 
     private var loginCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Твоя музыка. Твой ритм.").font(.title3.bold())
-            Text("Войди в Яндекс, чтобы увидеть любимое. Поиск можно открыть и без входа.").font(.subheadline).foregroundStyle(.secondary)
-            Button("Войти через Яндекс") { model.loginPresented = true }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
-            Button("Посмотреть интерфейс") { model.enterDemo() }.font(.subheadline).foregroundStyle(.secondary)
-        }.padding(22).glassSurface(radius: 25)
+        VStack(alignment: .leading, spacing: 12) {
+            VolnaBrowseSectionTitle(title: "Твой звук")
+            Text("Поиск открыт без входа. Для Волны, любимых треков и коллекции войди в Яндекс.")
+                .font(.subheadline).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { loginActions }
+                VStack(alignment: .leading, spacing: 5) { loginActions }
+            }
+        }
+    }
+
+    @ViewBuilder private var loginActions: some View {
+        Button("Войти через Яндекс") { model.loginPresented = true }
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.borderedProminent).tint(VolnaBrowseInk.paper).foregroundStyle(.black)
+            .frame(minHeight: 44)
+        Button("Посмотреть интерфейс") { model.enterDemo() }
+            .buttonStyle(.plain)
+            .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+            .frame(minHeight: 44)
     }
 
     private var recipes: some View {
         VStack(alignment: .leading, spacing: 13) {
+            Rectangle().fill(VolnaBrowseInk.line).frame(height: 1).accessibilityHidden(true)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Мои волны").font(.title2.bold())
+                Text("Мои волны").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button { waveRecipesPresented = true } label: {
                     Label(model.waveRecipes.isEmpty ? "Настроить" : "Все", systemImage: "chevron.right")
@@ -126,7 +151,7 @@ struct HomeScreen: View {
                     HStack(spacing: 14) {
                         Image(systemName: "square.stack").font(.title3).foregroundStyle(preferences.accent)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Сохрани свой вайб").font(.headline)
+                            Text("Сохрани фильтры Волны").font(.headline)
                             Text("Жанры и фильтры, которые можно включить одним тапом.")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -169,11 +194,20 @@ struct HomeScreen: View {
     }
 
     private var recent: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            Text("Недавнее").font(.title2.bold())
+        VStack(alignment: .leading, spacing: 12) {
+            VolnaBrowseSectionTitle(title: "Недавнее", mark: "ИСТОРИЯ")
             ForEach(Array(model.recent.prefix(4).enumerated()), id: \.offset) { index, track in
                 TrackRow(track: track) { model.play(model.recent, at: index) }
             }
+            NavigationLink {
+                VolnaListenHistory()
+            } label: {
+                Label("Вся история", systemImage: "arrow.up.right")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(VolnaBrowseInk.accent(preferences))
+                    .frame(minHeight: 44)
+            }.buttonStyle(.plain)
+            .accessibilityIdentifier("home-listening-history")
         }
     }
 
@@ -194,12 +228,7 @@ struct HomeScreen: View {
     private var likes: some View {
         VStack(alignment: .leading, spacing: 16) {
             if !model.likedTracks.isEmpty {
-                HStack {
-                    Text("На повторе").font(.title2.bold())
-                    Spacer()
-                    NavigationLink(value: MusicRoute.likes) { Image(systemName: "chevron.right").foregroundStyle(.secondary) }
-                        .accessibilityLabel("Все понравившиеся треки")
-                }
+                VolnaBrowseSectionTitle(title: "На повторе", mark: "ЛЮБИМОЕ")
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 15) {
                         ForEach(Array(model.likedTracks.prefix(8).enumerated()), id: \.offset) { index, track in
@@ -213,6 +242,11 @@ struct HomeScreen: View {
                         }
                     }
                 }.fullWidthCarousel()
+                NavigationLink(value: MusicRoute.likes) {
+                    Label("Все понравившиеся треки", systemImage: "arrow.up.right")
+                        .font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                        .foregroundStyle(VolnaBrowseInk.accent(preferences))
+                }.buttonStyle(.plain)
             }
             if model.libraryLoading { ProgressView().frame(maxWidth: .infinity) }
             if let error = model.libraryError {
@@ -251,41 +285,73 @@ struct HomeScreen: View {
 
 
     private var waveHero: some View {
-                VStack(alignment: .leading, spacing: 8) {
-                    DotWave(active: playback.isWave && playback.isPlaying, burst: waveBurst).frame(height: 250)
-
-                    HStack(alignment: .center, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text("Моя волна").font(.system(size: 37, weight: .heavy, design: preferences.settings.font.design)).tracking(-1.1)
-                            Text("Музыка под тебя").font(.title3).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
-                        Button {
-                            model.activateWave()
-                        } label: {
-                            Group {
-                                if (playback.waveLoading && playback.track == nil) || (waveControlActive && playback.busy) { ProgressView().tint(.black) }
-                                else { Image(systemName: waveControlActive && playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 26)) }
-                            }.foregroundStyle(.black).frame(width: 72, height: 72).background(.white, in: Circle())
-                        }.accessibilityLabel("Моя волна").accessibilityIdentifier("start-my-wave")
-                            .disabled(playback.waveLoading && playback.track == nil)
-                    }
-                    HStack(spacing: 10) {
-                        Button { waveSettingsPresented = true } label: {
-                            Label("Настроить", systemImage: "slider.horizontal.3").font(.system(size: 14, weight: .medium))
-                                .padding(.horizontal, 17).padding(.vertical, 12).glassSurface(radius: 24)
-                        }.accessibilityIdentifier("wave-settings")
-                        Button { remixWave() } label: {
-                            Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 17)).frame(width: 44, height: 44).glassSurface(radius: 24)
-                        }.accessibilityLabel("Встряхнуть волну").accessibilityIdentifier("remix-wave")
-                        Spacer()
-                    }.buttonStyle(.plain).padding(.top, 16)
-                    if shakeEnabled { Text("Встряхни iPhone — услышь новое").font(.caption).foregroundStyle(.secondary).padding(.top, 5) }
-                    if let error = playback.errorMessage, playback.isWave || playback.track == nil {
-                        Text(error).font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
-                    }
+        VStack(alignment: .leading, spacing: 12) {
+            VolnaBrowseSectionTitle(title: "Моя волна", mark: "ПОДБОР")
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack(alignment: .bottomTrailing) {
+                    VolnaWavePoster(accent: VolnaBrowseInk.accent(preferences))
+                    VolnaBrowseSignal(active: playback.isWave && playback.isPlaying, burst: waveBurst)
+                        .padding(.horizontal, 16)
+                        .padding(.trailing, 33)
+                    wavePlayButton.padding(12)
                 }
+                .frame(height: 188)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(VolnaBrowseInk.line) }
+
+                waveControls
+            }
+            if shakeEnabled {
+                Text("Встряхни iPhone, чтобы обновить Волну.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            if let error = playback.errorMessage, playback.isWave || playback.track == nil {
+                Text(error).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
     }
+
+    private var wavePlayButton: some View {
+        Button {
+            model.activateWave()
+        } label: {
+            Group {
+                if (playback.waveLoading && playback.track == nil) || (waveControlActive && playback.busy) {
+                    ProgressView().tint(.black)
+                } else {
+                    Image(systemName: waveControlActive && playback.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 22, weight: .semibold))
+                }
+            }
+            .foregroundStyle(.black)
+            .frame(width: 61, height: 61)
+            .background(VolnaBrowseInk.paper, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Моя волна")
+        .accessibilityValue(waveControlActive && playback.isPlaying ? "Воспроизводится" : "Остановлена")
+        .accessibilityIdentifier("start-my-wave")
+        .disabled(playback.waveLoading && playback.track == nil)
+    }
+
+    private var waveControls: some View {
+        HStack(spacing: 18) {
+            Button { waveSettingsPresented = true } label: {
+                Label("Настроить", systemImage: "slider.horizontal.3")
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
+            }.accessibilityIdentifier("wave-settings")
+            Button { remixWave() } label: {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                    .font(.body.weight(.medium)).frame(width: 44, height: 44)
+            }.accessibilityLabel("Встряхнуть волну").accessibilityIdentifier("remix-wave")
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(VolnaBrowseInk.accent(preferences))
+        .buttonStyle(.plain)
+    }
+
+
     private func remixWave() {
         guard !playback.waveLoading else { return }
         if preferences.settings.haptics { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
@@ -303,7 +369,7 @@ private struct RecommendationShelf: View {
     let section: RecommendationSection
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(section.title).font(.title2.bold())
+            VolnaBrowseSectionTitle(title: section.title, mark: "ПОДБОРКА")
             if !section.tracks.isEmpty {
                 ForEach(Array(section.tracks.prefix(5).enumerated()), id: \.offset) { index, song in
                     TrackRow(track: song) { model.play(section.tracks, at: index) }
@@ -343,6 +409,7 @@ private enum SearchFilter: String, CaseIterable {
 
 struct SearchScreen: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var preferences: AppPreferences
     @State private var query = ""
     @State private var filter = SearchFilter.all
     @State private var result = SearchPage()
@@ -350,82 +417,42 @@ struct SearchScreen: View {
     @State private var error: String?
     @State private var page = 0
     @State private var requestID = UUID()
+    @State private var retry = 0
     @State private var linkRoute: MusicRoute?
     @FocusState private var focused: Bool
+    private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     var body: some View {
         TrackingScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                HStack(spacing: 12) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Поиск", text: $query).focused($focused)
-                        .autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search)
-                        .onSubmit { focused = false; model.rememberSearch(query) }
-                        .accessibilityIdentifier("search-field")
-                    if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.accessibilityLabel("Очистить поиск") }
-                }.padding(.horizontal, 18).padding(.vertical, 16).glassSurface(radius: 30).padding(.top, 14)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(SearchFilter.allCases, id: \.self) { item in
-                            Button { filter = item } label: {
-                                Text(item.title).font(.subheadline.weight(.medium)).padding(.horizontal, 18).padding(.vertical, 12)
-                                    .foregroundStyle(item == filter ? .black : .white)
-                                    .background(item == filter ? .white : .white.opacity(0.07), in: Capsule())
-                            }.buttonStyle(.plain)
+                VolnaBrowseHeading(index: model.isDemo ? "02 / КАТАЛОГ · ДЕМО" : "02 / КАТАЛОГ",
+                                  title: "Поиск",
+                                  subtitle: model.isDemo ? "Треки и артисты демоколлекции" : "Ищи по названию или вставь ссылку Яндекс Музыки.")
+                    .padding(.top, 12)
+                searchField
+                filters
+                if term.isEmpty { startingPoints }
+                else if loading, page == 0, !hasResults {
+                    ProgressView("Ищем музыку…").frame(maxWidth: .infinity).padding(.vertical, 30)
+                } else {
+                    if hasResults { resultContent }
+                    if let error {
+                        VolnaBrowseEmpty(title: "Не получилось загрузить", detail: error, icon: "wifi.exclamationmark")
+                        Button("Повторить") {
+                            if hasResults { Task { await search(more: true) } }
+                            else { retry += 1 }
                         }
-                    }
-                }.fullWidthCarousel()
-                if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    HStack {
-                        Text("Недавнее").foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Очистить") { model.searchHistory = []; UserDefaults.standard.removeObject(forKey: "searchHistory") }.font(.caption).foregroundStyle(.secondary)
-                    }
-                    ForEach(model.searchHistory, id: \.self) { text in
-                        Button { query = text; focused = false } label: {
-                            HStack { Image(systemName: "clock"); Text(text); Spacer(); Image(systemName: "arrow.up.left") }.foregroundStyle(.secondary).padding(.vertical, 7)
-                        }
-                    }
-                    if model.searchHistory.isEmpty { StatusCard(title: "Найди своё звучание", icon: "sparkle.magnifyingglass", detail: "Поиск по каталогу Яндекс Музыки") }
-                } else if loading, page == 0 { ProgressView("Ищем музыку…").frame(maxWidth: .infinity).padding(40) }
-                else if let error { StatusCard(title: "Не получилось загрузить", icon: "wifi.exclamationmark", detail: error) }
-                else {
-                    if !result.artists.isEmpty {
-                        Text("Артисты").font(.title2.bold())
-                        if filter == .artist {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 14)], spacing: 14) {
-                                ForEach(result.artists) { artist in ArtistCard(artist: artist) }
-                            }
-                        } else {
-                            ArtistCardShelf(artists: result.artists)
-                        }
-                    }
-                    if !result.tracks.isEmpty {
-                        Text("Треки").font(.title2.bold())
-                        LazyVStack(spacing: 6) {
-                            ForEach(Array(result.tracks.enumerated()), id: \.offset) { index, song in
-                                TrackRow(track: song) { focused = false; model.rememberSearch(query); model.play(result.tracks, at: index) }
-                            }
-                        }
-                        if result.hasMore { Button { Task { await search(more: true) } } label: { HStack { if loading { ProgressView() }; Text("Показать ещё") }.frame(maxWidth: .infinity).padding() }.disabled(loading) }
-                    }
-                    if !result.albums.isEmpty {
-                        Text("Альбомы").font(.title2.bold())
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 20) {
-                            ForEach(result.albums) { album in AlbumTile(album: album) }
-                        }
-                    }
-                    if !result.playlists.isEmpty {
-                        Text("Плейлисты").font(.title2.bold())
-                        ForEach(result.playlists) { playlist in PlaylistLink(playlist: playlist) }
-                    }
-                    if result.tracks.isEmpty, result.artists.isEmpty, result.albums.isEmpty, result.playlists.isEmpty {
-                        StatusCard(title: "Ничего не найдено", icon: "magnifyingglass", detail: "Попробуй другое название или исполнителя")
+                        .buttonStyle(.plain)
+                        .foregroundStyle(VolnaBrowseInk.accent(preferences))
+                        .frame(minHeight: 44)
+                    } else if !hasResults, linkRoute == nil {
+                        VolnaBrowseEmpty(title: "Ничего не найдено", detail: "Попробуй другое название или категорию.", icon: "magnifyingglass")
                     }
                 }
             }.pagePadding().padding(.bottom, 25)
         }
         .scrollDismissesKeyboard(.interactively)
-        .task(id: query + "|" + filter.rawValue) { await search() }
+        .task(id: term + "|" + filter.rawValue + "|" + String(retry)) { await search() }
         .navigationDestination(item: $linkRoute) { route in
             switch route {
             case .artist(let id): ArtistScreen(id: id)
@@ -434,10 +461,138 @@ struct SearchScreen: View {
             case .likes: CollectionScreen(source: .likes)
             }
         }
+        .navigationBarTitleDisplayMode(.inline)
     }
+
+    private var searchField: some View {
+        HStack(spacing: 13) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(VolnaBrowseInk.accent(preferences)).accessibilityHidden(true)
+            TextField("Поиск", text: $query).focused($focused)
+                .autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search)
+                .onSubmit { focused = false; rememberBrowseSearch() }
+                .accessibilityIdentifier("search-field")
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44)
+                }.buttonStyle(.plain).accessibilityLabel("Очистить поиск")
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 3)
+        .frame(minHeight: 54)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 13))
+        .overlay {
+            RoundedRectangle(cornerRadius: 13)
+                .strokeBorder(focused ? VolnaBrowseInk.accent(preferences).opacity(0.60) : VolnaBrowseInk.line)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var filters: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                ForEach(SearchFilter.allCases, id: \.self) { item in
+                    Button { filter = item } label: {
+                        Text(item.title).font(.subheadline.weight(.medium))
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 12).frame(minHeight: 44)
+                            .foregroundStyle(item == filter ? VolnaBrowseInk.accent(preferences) : .secondary)
+                            .background(item == filter ? .white.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 9))
+                            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(VolnaBrowseInk.line) }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(item == filter ? [.isSelected] : [])
+                }
+            }
+        }.fullWidthCarousel()
+    }
+
+    private var startingPoints: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !model.searchHistory.isEmpty {
+                VisuallySafeSearchHistory(history: model.searchHistory, use: { value in
+                    query = value; focused = false
+                }, clear: {
+                    model.searchHistory = []
+                    UserDefaults.standard.removeObject(forKey: "searchHistory")
+                })
+            } else {
+                VolnaBrowseSectionTitle(title: "С чего начать")
+                Button {
+                    filter = .track
+                    if model.isDemo, let song = Demo.tracks.first { query = song.title; focused = false }
+                    else { focused = true }
+                } label: {
+                    VolnaBrowseIndexRow(index: "01", symbol: "music.note", title: "Найти трек", detail: model.isDemo ? "Открыть пример из демоколлекции" : "Введи название композиции")
+                }.buttonStyle(.plain)
+                Button {
+                    filter = .artist
+                    if model.isDemo, let artist = ArtistDemoCatalog.artists.first { query = artist.name; focused = false }
+                    else { focused = true }
+                } label: {
+                    VolnaBrowseIndexRow(index: "02", symbol: "person", title: "Найти артиста", detail: model.isDemo ? "Открыть пример артиста" : "Поиск по имени исполнителя")
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var hasResults: Bool {
+        !result.tracks.isEmpty || !result.artists.isEmpty || !result.albums.isEmpty || !result.playlists.isEmpty
+    }
+
+    private var resultContent: some View {
+        VStack(alignment: .leading, spacing: 17) {
+            if !result.artists.isEmpty {
+                VolnaBrowseSectionTitle(title: "Артисты")
+                if filter == .artist {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 14)], spacing: 14) {
+                        ForEach(result.artists) { artist in ArtistCard(artist: artist) }
+                    }
+                } else { ArtistCardShelf(artists: result.artists) }
+            }
+            if !result.tracks.isEmpty {
+                VolnaBrowseSectionTitle(title: "Треки")
+                LazyVStack(spacing: 6) {
+                    ForEach(Array(result.tracks.enumerated()), id: \.offset) { index, song in
+                        TrackRow(track: song) { focused = false; rememberBrowseSearch(); model.play(result.tracks, at: index) }
+                    }
+                }
+                if result.hasMore, error == nil {
+                    Button { Task { await search(more: true) } } label: {
+                        HStack(spacing: 8) { if loading { ProgressView() }; Text("Показать ещё") }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }.buttonStyle(.plain).disabled(loading).foregroundStyle(VolnaBrowseInk.accent(preferences))
+                }
+            }
+            if !result.albums.isEmpty {
+                VolnaBrowseSectionTitle(title: "Альбомы")
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 14)], spacing: 18) {
+                    ForEach(result.albums) { album in AlbumTile(album: album) }
+                }
+            }
+            if !result.playlists.isEmpty {
+                VolnaBrowseSectionTitle(title: "Плейлисты")
+                ForEach(result.playlists) { playlist in PlaylistLink(playlist: playlist) }
+            }
+        }
+    }
+
+    private func rememberBrowseSearch() {
+        // Link query strings may contain sharing identifiers; don't store full URLs in recents.
+        guard URLComponents(string: term)?.scheme == nil else { return }
+        model.rememberSearch(term)
+    }
+
     private func search(more: Bool = false) async {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let expected = UUID(); requestID = expected
+        if more, loading { return }
+        let text = term
+        let scope = filter
+        let expected = UUID()
+        requestID = expected
         if !more { result = SearchPage(); page = 0 }
         error = nil
         guard !text.isEmpty else { loading = false; return }
@@ -446,101 +601,148 @@ struct SearchScreen: View {
         do {
             if !more { try await Task.sleep(nanoseconds: 350_000_000) }
             try Task.checkCancellation()
+            guard expected == requestID, text == term, scope == filter else { return }
             if model.isDemo {
                 var demo = SearchPage()
-                if filter == .all || filter == .track {
-                    demo.tracks = Demo.tracks.filter { text.isEmpty || $0.title.localizedCaseInsensitiveContains(text) || $0.artistName.localizedCaseInsensitiveContains(text) }
+                if scope == .all || scope == .track {
+                    demo.tracks = Demo.tracks.filter { $0.title.localizedCaseInsensitiveContains(text) || $0.artistName.localizedCaseInsensitiveContains(text) }
                 }
-                if filter == .all || filter == .artist {
-                    demo.artists = ArtistDemoCatalog.artists.filter { text.isEmpty || $0.name.localizedCaseInsensitiveContains(text) }
+                if scope == .all || scope == .artist {
+                    demo.artists = ArtistDemoCatalog.artists.filter { $0.name.localizedCaseInsensitiveContains(text) }
                 }
                 result = demo
                 return
             }
-            if let url = URL(string: text), let link = MusicLink(url: url) {
+            if !more, let url = URL(string: text), let link = MusicLink(url: url) {
                 switch link {
-                case .track(let id): result.tracks = try await model.api.tracks([id])
-                case .artist(let id): linkRoute = .artist(id)
-                case .album(let id): linkRoute = .album(id)
-                case .playlist(let user, let kind): linkRoute = .playlist(user: user, kind: kind)
+                case .track(let id):
+                    let tracks = try await model.api.tracks([id])
+                    guard !Task.isCancelled, expected == requestID, text == term, scope == filter else { return }
+                    result.tracks = tracks
+                case .artist(let id): focused = false; linkRoute = .artist(id)
+                case .album(let id): focused = false; linkRoute = .album(id)
+                case .playlist(let user, let kind): focused = false; linkRoute = .playlist(user: user, kind: kind)
                 }
                 return
             }
             let nextPage = more ? page + 1 : 0
-            let response = try await model.api.search(text, type: filter.rawValue, page: nextPage)
+            let response = try await model.api.search(text, type: scope.rawValue, page: nextPage)
             try Task.checkCancellation()
-            guard expected == requestID else { return }
-            if more { result.tracks += response.tracks; result.hasMore = response.hasMore }
-            else { result = response }
+            guard expected == requestID, text == term, scope == filter else { return }
+            if more {
+                var known = Set(result.tracks.map(\.playbackID))
+                result.tracks += response.tracks.filter { known.insert($0.playbackID).inserted }
+                result.hasMore = response.hasMore
+            } else { result = response }
             page = nextPage
         } catch is CancellationError {} catch {
-            if expected == requestID { self.error = error.localizedDescription }
+            if !Task.isCancelled, expected == requestID, text == term, scope == filter { self.error = error.localizedDescription }
+        }
+    }
+}
+
+
+private struct VisuallySafeSearchHistory: View {
+    let history: [String]
+    let use: (String) -> Void
+    let clear: () -> Void
+    @State private var confirming = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            VolnaBrowseSectionTitle(title: "Недавние запросы")
+            ForEach(history, id: \.self) { value in
+                Button { use(value) } label: {
+                    VolnaBrowseIndexRow(index: "", symbol: "clock", title: value, detail: "Повторить поиск")
+                }.buttonStyle(.plain)
+            }
+            Button("Очистить историю") { confirming = true }
+                .buttonStyle(.plain).font(.footnote.weight(.medium))
+                .foregroundStyle(.secondary).frame(minHeight: 44)
+        }
+        .confirmationDialog("Очистить недавние запросы?", isPresented: $confirming) {
+            Button("Очистить", role: .destructive, action: clear)
+            Button("Отмена", role: .cancel) {}
         }
     }
 }
 
 struct LibraryScreen: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var preferences: AppPreferences
+
     var body: some View {
         TrackingScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                Text("Медиатека").font(.largeTitle.bold()).padding(.top, 12)
-                if model.account == nil, !model.isDemo {
-                    StatusCard(title: "Всё любимое — здесь", icon: "heart", detail: "Войди в Яндекс, чтобы открыть свою коллекцию")
-                    Button("Войти через Яндекс") { model.loginPresented = true }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black).frame(maxWidth: .infinity)
-                } else {
-                    NavigationLink(value: MusicRoute.likes) {
-                        HStack(spacing: 18) {
-                            Image(systemName: "heart.fill").font(.system(size: 30, weight: .light)).frame(width: 55, height: 60)
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Мне нравится").font(.title3.bold())
-                                Text("\(model.likedIDs.count) треков").font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                        }.padding(20).glassSurface(radius: 25)
-                    }.buttonStyle(.plain)
-                    NavigationLink {
-                        MomentsScreen()
-                    } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: "bookmark").font(.system(size: 24)).frame(width: 42)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Моменты").font(.headline)
-                                Text("Метки любимых фрагментов").font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 4)
-                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                        }.padding(.horizontal, 18).padding(.vertical, 15).glassSurface(radius: 22)
-                    }.buttonStyle(.plain).accessibilityIdentifier("library-moments")
-                    if model.libraryLoading { ProgressView().frame(maxWidth: .infinity) }
-                    if let error = model.libraryError {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(error).font(.footnote).foregroundStyle(.secondary)
-                            Button("Повторить загрузку") { Task { await model.loadLibrary() } }
-                        }
-                    }
-                    Text("Мои плейлисты").font(.title2.bold())
-                    ForEach(model.playlists) { playlist in PlaylistLink(playlist: playlist) }
-                    if model.playlists.isEmpty, !model.libraryLoading {
-                        Text(model.isDemo ? "Демо показывает оформление. Твои плейлисты появятся после входа." : "У тебя пока нет плейлистов.").foregroundStyle(.secondary).font(.subheadline)
-                    }
-                    if model.isDemo {
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 18) {
-                            ForEach(Demo.tracks) { song in
-                                Button { model.play(Demo.tracks, at: Demo.tracks.firstIndex(of: song) ?? 0) } label: {
-                                    VStack(alignment: .leading, spacing: 9) {
-                                        ArtworkView(url: nil, seed: song.id.value).aspectRatio(1, contentMode: .fit)
-                                        Text(song.title).font(.subheadline.bold())
-                                    }
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                    }
+            VStack(alignment: .leading, spacing: 23) {
+                VolnaBrowseHeading(index: model.isDemo ? "03 / КОЛЛЕКЦИЯ · ДЕМО" : "03 / КОЛЛЕКЦИЯ",
+                                  title: "Медиатека",
+                                  subtitle: "Любимое, недавнее и твои сохранённые моменты.")
+                    .padding(.top, 12)
+
+                if model.account == nil, !model.isDemo { guest }
+                else {
+                    contents
+                    playlistSection
+                    if model.isDemo { demoShelf }
                 }
             }.pagePadding().padding(.bottom, 25)
         }.refreshable { await model.loadLibrary() }
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var guest: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            VolnaBrowseSectionTitle(title: "Собери своё")
+            VolnaBrowseEmpty(title: "Коллекция после входа", detail: "Войди через Яндекс, чтобы увидеть свои треки и плейлисты.", icon: "heart")
+            Button("Войти через Яндекс") { model.loginPresented = true }
+                .buttonStyle(.borderedProminent).tint(VolnaBrowseInk.paper).foregroundStyle(.black)
+                .frame(minHeight: 44)
+        }
+    }
+
+    private var contents: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VolnaBrowseSectionTitle(title: "Твоё")
+            NavigationLink(value: MusicRoute.likes) {
+                VolnaBrowseIndexRow(index: "01", symbol: "heart", title: "Мне нравится", detail: "Сохранённые треки")
+            }.buttonStyle(.plain)
+            NavigationLink { MomentsScreen() } label: {
+                VolnaBrowseIndexRow(index: "02", symbol: "bookmark", title: "Моменты", detail: "Метки любимых фрагментов")
+            }.buttonStyle(.plain).accessibilityIdentifier("library-moments")
+            NavigationLink { VolnaListenHistory() } label: {
+                VolnaBrowseIndexRow(index: "03", symbol: "clock", title: "История", detail: "Вернуться к недавнему")
+            }.buttonStyle(.plain).accessibilityIdentifier("library-listening-history")
+        }
+    }
+
+    private var playlistSection: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            VolnaBrowseSectionTitle(title: "Мои плейлисты")
+            if model.libraryLoading { ProgressView().frame(maxWidth: .infinity) }
+            if let error = model.libraryError {
+                VolnaBrowseEmpty(title: "Не получилось загрузить", detail: error, icon: "wifi.exclamationmark")
+                Button("Повторить загрузку") { Task { await model.loadLibrary() } }
+                    .buttonStyle(.plain).foregroundStyle(VolnaBrowseInk.accent(preferences)).frame(minHeight: 44)
+            }
+            ForEach(model.playlists) { playlist in PlaylistLink(playlist: playlist) }
+            if model.playlists.isEmpty, !model.libraryLoading, model.libraryError == nil {
+                VolnaBrowseEmpty(title: model.isDemo ? "Нет списков в демо" : "Пока нет плейлистов",
+                                detail: model.isDemo ? "Твои плейлисты появятся после входа." : "Когда они появятся в Яндекс Музыке, откроются и здесь.",
+                                icon: "music.note.list")
+            }
+        }
+    }
+
+    private var demoShelf: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            VolnaBrowseSectionTitle(title: "Послушать в демо")
+            ForEach(Array(Demo.tracks.enumerated()), id: \.offset) { index, song in
+                TrackRow(track: song) { model.play(Demo.tracks, at: index) }
+            }
+        }
     }
 }
+
 
 struct AlbumTile: View {
     let album: Album
