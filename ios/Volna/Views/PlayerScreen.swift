@@ -19,59 +19,70 @@ struct PlayerScreen: View {
     @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 39.0
     @State private var sheet: PlayerSheet?
     @State private var swipeLeft = true
     @State private var momentDraft: MomentDraft?
     @State private var momentName = "Дроп"
     @State private var saveMomentPresented = false
+    @State private var coverColor: (id: MusicID, value: Color)?
     @GestureState private var dragX: CGFloat = 0
+
+    private var allowsMotion: Bool { !reduceMotion && !preferences.settings.reduceAnimations }
+    private var accent: Color {
+        if preferences.settings.accent != .white || preferences.settings.customAccentHex != nil {
+            return preferences.accent
+        }
+        if let coverColor, playback.track?.id == coverColor.id { return coverColor.value }
+        return preferences.accent
+    }
 
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                MusicBackdrop(song: playback.track)
+                NowPlayingAtmosphere(track: playback.track, accent: accent)
                 if let song = playback.track {
-                    let cover = min(geometry.size.width - 36, max(180, geometry.size.height - 348))
-                    let largeGap = max(10, (geometry.size.height - cover - 332) / 2)
+                    let available = max(1, geometry.size.width - 36)
+                    let reserved: CGFloat = dynamicType.isAccessibilitySize ? 365 : 335
+                    let coverHeight = min(available, max(168, geometry.size.height - reserved))
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 0) {
-                            header.frame(height: 44)
-                            Color.clear.frame(height: largeGap)
-                            coverCarousel(song, size: cover)
-                            Color.clear.frame(height: largeGap)
-                            metadata(song).frame(height: 64)
-                            Color.clear.frame(height: 12)
-                            PlayerScrubber().frame(height: 44)
-                            Color.clear.frame(height: 12)
-                            transport.frame(height: 80)
-                            Color.clear.frame(height: 12)
-                            lowerActions(song).frame(height: 46)
-                            if let loading = playback.loadingPlaybackLabel {
-                                Text(loading).font(.caption).foregroundStyle(.secondary)
-                                    .padding(.top, 14).accessibilityIdentifier("player-loading-status")
-                            }
-                            if let error = playback.errorMessage, !playback.busy {
-                                HStack(alignment: .top, spacing: 12) {
-                                    Text(error).font(.caption).foregroundStyle(.secondary)
-                                    Button("Повторить") { playback.retryCurrent() }.font(.caption.bold())
-                                }.padding(.top, 14)
-                            }
+                            header.padding(.bottom, 12)
+                            coverCarousel(song, height: coverHeight)
+                            metadata(song).padding(.top, 17)
+                            NowPlayingTimeRail(accent: accent).padding(.top, 5)
+                            transport.padding(.top, 14)
+                            lowerActions(song).padding(.top, 12)
+                            PlaybackStatusNotice()
+                            NowPlayingLyricExcerpt(accent: accent) { model.lyricsPresented = true }
+                                .padding(.top, 6)
                         }
-                        .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 10)
+                        .padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 16)
                         .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .top)
                     }.scrollBounceBehavior(.basedOnSize)
-                } else { Button("Закрыть") { dismiss() } }
+                } else {
+                    Button("Закрыть") { dismiss() }
+                }
             }
         }
         .task(id: playback.track?.id) { await model.loadLyrics(for: playback.track) }
+        .task(id: playback.track?.id) {
+            guard let track = playback.track else { coverColor = nil; return }
+            let candidate = await NowPlayingAccent.cover(track)
+            guard !Task.isCancelled, playback.track?.id == track.id else { return }
+            withAnimation(allowsMotion ? .easeOut(duration: 0.21) : nil) {
+                coverColor = candidate.map { (id: track.id, value: $0) }
+            }
+        }
         .sheet(isPresented: $model.lyricsPresented) {
-            LyricsScreen().presentationDetents([.large]).presentationDragIndicator(.visible).presentationCornerRadius(34)
+            LyricsScreen(playbackAccent: accent).presentationDetents([.large]).presentationDragIndicator(.visible).presentationCornerRadius(28)
         }
         .sheet(item: $sheet) { item in
             NavigationStack {
                 Group {
                     switch item {
-                    case .queue: QueueScreen()
+                    case .queue: QueueScreen(playbackAccent: accent)
                     case .moments: MomentsScreen { sheet = nil }
                     case .artist(let id): ArtistScreen(id: id)
                     case .artists(let artists): ArtistSelectionList(artists: artists)
@@ -79,7 +90,7 @@ struct PlayerScreen: View {
                     }
                 }.musicDestinations()
                     .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Готово") { sheet = nil } } }
-            }.presentationDragIndicator(.visible)
+            }.presentationDragIndicator(.visible).presentationCornerRadius(28)
         }
         .alert("Отметить момент", isPresented: $saveMomentPresented, presenting: momentDraft) { draft in
             TextField("Название", text: $momentName)
@@ -92,19 +103,19 @@ struct PlayerScreen: View {
     }
 
     private var header: some View {
-        HStack {
-            Button { dismiss() } label: { Image(systemName: "chevron.down").font(.system(size: 19, weight: .medium)).frame(width: 44, height: 44) }
-                .accessibilityLabel("Свернуть плеер")
-            Spacer()
+        HStack(spacing: 8) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.down").font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44)
+            }.accessibilityLabel("Свернуть плеер")
             Button { sheet = .queue } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: playback.isWave ? "waveform" : "music.note.list").font(.system(size: 16))
-                    Text(playback.isWave ? "Моя волна" : "Плейлист").font(.system(size: 15, weight: .semibold))
-                    Text("\(playback.queue.tracks.count)").font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(.black).frame(width: 19, height: 19).background(.white, in: Circle())
-                }.padding(.horizontal, 15).frame(height: 44).glassSurface(radius: 24)
-            }.buttonStyle(.plain).accessibilityLabel("Открыть очередь")
-            Spacer()
+                VStack(spacing: 3) {
+                    Text("В ПЛЕЕРЕ").font(.caption2.weight(.semibold)).tracking(3.0).foregroundStyle(.secondary)
+                    HStack(spacing: 5) {
+                        Text(playback.isWave ? "Моя волна" : "Из очереди")
+                        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).accessibilityHidden(true)
+                    }.font(.caption.weight(.semibold))
+                }.frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Открыть очередь").accessibilityValue("\(playback.queue.tracks.count) треков")
             Menu {
                 Button("Очередь", systemImage: "list.bullet") { sheet = .queue }
                 if playback.canUseLocalFeatures, let current = playback.track {
@@ -120,22 +131,26 @@ struct PlayerScreen: View {
                     Button(song.creditedArtists.count > 1 ? "Исполнители" : "Исполнитель", systemImage: "person.2") { openArtists(song) }
                 }
                 Button("Переподключить поток", systemImage: "arrow.clockwise") { playback.retryCurrent() }.disabled(playback.busy)
-            } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 20)).frame(width: 44, height: 44) }
-            .accessibilityLabel("Действия с треком")
-        }.buttonStyle(.plain)
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44)
+            }.accessibilityLabel("Действия с треком")
+        }.buttonStyle(NowPlayingPressStyle()).foregroundStyle(.white)
     }
 
-    private func coverCarousel(_ song: Track, size: CGFloat) -> some View {
-        ZStack {
-            ArtworkView(url: song.artworkURL, seed: song.id.value)
+    private func coverCarousel(_ song: Track, height: CGFloat) -> some View {
+        let corners = RoundedRectangle(cornerRadius: CGFloat(preferences.settings.coverRadius), style: .continuous)
+        return ZStack {
+            ArtworkView(url: song.artworkURL, seed: song.id.value, radius: 0)
                 .id(song.id)
-                .transition(.asymmetric(insertion: .move(edge: swipeLeft ? .trailing : .leading).combined(with: .opacity), removal: .move(edge: swipeLeft ? .leading : .trailing).combined(with: .opacity)))
-                .offset(x: dragX * 0.28)
+                .transition(allowsMotion ? .asymmetric(insertion: .move(edge: swipeLeft ? .trailing : .leading).combined(with: .opacity),
+                                                         removal: .move(edge: swipeLeft ? .leading : .trailing).combined(with: .opacity)) : .identity)
+                .offset(x: allowsMotion ? dragX * 0.24 : 0)
         }
-        .frame(width: size, height: size).clipped()
-        .clipShape(RoundedRectangle(cornerRadius: preferences.settings.coverRadius, style: .continuous))
-        .shadow(color: .black.opacity(0.2), radius: 24, y: 12)
-        .animation(reduceMotion || preferences.settings.reduceAnimations ? nil : .spring(response: 0.36, dampingFraction: 0.88), value: song.id)
+        .frame(maxWidth: .infinity).frame(height: height).clipped()
+        .clipShape(corners)
+        .overlay { corners.strokeBorder(.white.opacity(0.13), lineWidth: 1).allowsHitTesting(false) }
+        .shadow(color: .black.opacity(0.35), radius: 19, y: 10)
+        .animation(allowsMotion ? .spring(response: 0.34, dampingFraction: 0.91) : nil, value: song.id)
         .accessibilityElement(children: .ignore).accessibilityLabel("Обложка: \(song.title)")
         .accessibilityIdentifier("player-artwork")
         .simultaneousGesture(DragGesture(minimumDistance: 18).updating($dragX) { value, state, _ in
@@ -150,20 +165,32 @@ struct PlayerScreen: View {
     }
 
     private func metadata(_ song: Track) -> some View {
-        VStack(alignment: preferences.settings.centerPlayerTitle ? .center : .leading, spacing: 6) {
-            Text(song.title).font(.system(size: 25, weight: .bold)).lineLimit(1).minimumScaleFactor(0.65)
-                .accessibilityIdentifier("player-title")
-            Button {
-                openArtists(song)
-            } label: {
-                HStack(spacing: 6) {
-                    ArtworkView(url: song.artists?.first?.artworkURL, seed: song.artists?.first?.id.value ?? "artist", radius: 10).frame(width: 19, height: 19)
-                    Text(playback.preview ? "\(song.artistName) · Фрагмент" : song.artistName).font(.system(size: 16)).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }.buttonStyle(.plain).accessibilityIdentifier("player-artists")
-                .accessibilityHint(song.creditedArtists.count > 1 ? "Выбрать исполнителя" : "Открыть исполнителя")
-        }.frame(maxWidth: .infinity, alignment: preferences.settings.centerPlayerTitle ? .center : .leading)
+        let centered = preferences.settings.centerPlayerTitle
+        return VStack(alignment: centered ? .center : .leading, spacing: 3) {
+            Text(song.title)
+                .font(.system(size: min(titleSize, 64), weight: .heavy, design: preferences.settings.font.design))
+                .tracking(-1.3).lineLimit(dynamicType.isAccessibilitySize ? 3 : 2).minimumScaleFactor(0.69)
+                .multilineTextAlignment(centered ? .center : .leading)
+                .foregroundStyle(.white)
+                .accessibilityAddTraits(.isHeader).accessibilityIdentifier("player-title")
+            if !song.creditedArtists.isEmpty {
+                Button { openArtists(song) } label: {
+                    HStack(spacing: 6) {
+                        Text(song.artistName).font(.subheadline.weight(.semibold)).lineLimit(2)
+                        Image(systemName: "arrow.up.right").font(.caption2.weight(.semibold)).accessibilityHidden(true)
+                        if playback.preview {
+                            Text("Фрагмент").font(.caption2.weight(.medium)).padding(.leading, 6).foregroundStyle(.secondary)
+                        }
+                    }.frame(minHeight: 40).contentShape(Rectangle())
+                }.foregroundStyle(.white.opacity(0.71)).buttonStyle(NowPlayingPressStyle())
+                    .accessibilityIdentifier("player-artists")
+                    .accessibilityHint(song.creditedArtists.count > 1 ? "Выбрать исполнителя" : "Открыть исполнителя")
+            } else if playback.preview {
+                Text("Фрагмент").font(.caption).foregroundStyle(.secondary)
+            }
+        }.frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
     }
+
     private func openArtists(_ song: Track) {
         let artists = song.creditedArtists
         if artists.count > 1 { sheet = .artists(artists) }
@@ -171,78 +198,64 @@ struct PlayerScreen: View {
     }
 
     private var transport: some View {
-        HStack(spacing: 0) {
-            Button(action: playback.cycleRepeat) {
-                Image(systemName: playback.queue.repeatMode == .one ? "repeat.1" : "repeat").font(.system(size: 21))
-                    .opacity(playback.queue.repeatMode == .off ? 0.4 : 1).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }.accessibilityLabel("Повтор").disabled(playback.isWave)
-            Button { playback.previous() } label: {
-                Image(systemName: "backward.end.fill").font(.system(size: 25)).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }.accessibilityLabel("Предыдущий трек")
+        HStack(spacing: 1) {
+            transportButton(playback.queue.repeatMode == .one ? "repeat.1" : "repeat",
+                            label: "Повтор", active: playback.queue.repeatMode != .off, primary: false, action: playback.cycleRepeat)
+                .accessibilityValue(playback.queue.repeatMode == .off ? "Выключен" : playback.queue.repeatMode == .one ? "Один трек" : "Весь плейлист")
+                .disabled(playback.isWave)
+            transportButton("backward.end.fill", label: "Предыдущий трек", active: false, primary: true) { playback.previous() }
             Button(action: playback.toggle) {
-                Group {
-                    if playback.busy { ProgressView().scaleEffect(1.3) }
-                    else { Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 34, weight: .semibold)).contentTransition(.symbolEffect(.replace)) }
-                }.foregroundStyle(preferences.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
+                ZStack {
+                    Circle().fill(.white)
+                    if playback.busy { ProgressView().tint(.black) }
+                    else {
+                        Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 27, weight: .semibold)).foregroundStyle(.black)
+                            .offset(x: playback.isPlaying ? 0 : 1)
+                            .contentTransition(allowsMotion ? .symbolEffect(.replace) : .identity)
+                    }
+                }.frame(width: 66, height: 66)
             }.accessibilityLabel(playback.isPlaybackRequested ? "Пауза" : "Воспроизвести").accessibilityIdentifier("player-play")
-            Button { playback.next() } label: {
-                Image(systemName: "forward.end.fill").font(.system(size: 25)).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }.accessibilityLabel("Следующий трек")
-            Button(action: playback.toggleShuffle) {
-                Image(systemName: "shuffle").font(.system(size: 21)).opacity(playback.queue.shuffled ? 1 : 0.4).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }.accessibilityLabel("Перемешивание").disabled(playback.isWave)
-        }.buttonStyle(.plain).padding(.horizontal, 14).glassSurface(radius: 42)
+            transportButton("forward.end.fill", label: "Следующий трек", active: false, primary: true) { playback.next() }
+            transportButton("shuffle", label: "Перемешивание", active: playback.queue.shuffled, primary: false, action: playback.toggleShuffle)
+                .accessibilityValue(playback.queue.shuffled ? "Включено" : "Выключено").disabled(playback.isWave)
+        }.buttonStyle(NowPlayingPressStyle())
+    }
+
+    private func transportButton(_ icon: String, label: String, active: Bool, primary: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: primary ? 25 : 17, weight: .semibold))
+                .foregroundStyle(active ? accent : .white.opacity(primary ? 0.96 : 0.62))
+                .frame(maxWidth: .infinity, minHeight: 51).contentShape(Rectangle())
+        }.accessibilityLabel(label)
     }
 
     private func lowerActions(_ song: Track) -> some View {
-        HStack {
-            HStack(spacing: 0) {
+        let liked = model.likedIDs.contains(song.id.value)
+        return VStack(spacing: 2) {
+            Rectangle().fill(.white.opacity(0.12)).frame(height: 1).accessibilityHidden(true)
+            HStack(spacing: 2) {
                 Button { Task { await model.toggleLike(song) } } label: {
-                    Image(systemName: model.likedIDs.contains(song.id.value) ? "checkmark" : "plus").font(.system(size: 20)).frame(width: 42, height: 46)
-                }.accessibilityLabel("Мне нравится")
-                AirPlayButton().frame(width: 42, height: 46)
-                Button { sheet = .queue } label: { Image(systemName: "list.bullet").font(.system(size: 18)).frame(width: 42, height: 46) }.accessibilityLabel("Очередь")
-            }.padding(.horizontal, 5).glassSurface(radius: 25)
-            Spacer()
-            HStack(spacing: 0) {
-                Button { model.lyricsPresented = true } label: { Text("T").font(.system(size: 22, weight: .medium)).frame(width: 42, height: 46) }
-                    .accessibilityLabel("Текст и караоке").accessibilityIdentifier("open-lyrics")
-                Button { sheet = .settings } label: { Image(systemName: "slider.horizontal.3").font(.system(size: 19)).frame(width: 42, height: 46) }.accessibilityLabel("Настройки воспроизведения")
-            }.padding(.horizontal, 5).glassSurface(radius: 25)
-        }.buttonStyle(.plain)
+                    NowPlayingActionLabel(title: "Нравится", icon: liked ? "heart.fill" : "heart", emphasized: liked, accent: accent)
+                }.accessibilityLabel(liked ? "Убрать из любимых" : "Мне нравится")
+                .accessibilityAddTraits(liked ? [.isSelected] : [])
+                ZStack(alignment: .bottom) {
+                    AirPlayButton().frame(width: 44, height: 44).offset(y: -5)
+                    Text("AirPlay").font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.73))
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }.frame(maxWidth: .infinity, minHeight: 47)
+                Button { sheet = .queue } label: {
+                    NowPlayingActionLabel(title: "Очередь", icon: "text.line.first.and.arrowtriangle.forward")
+                }.accessibilityLabel("Очередь").accessibilityIdentifier("now-playing-queue")
+                Button { model.lyricsPresented = true } label: {
+                    NowPlayingActionLabel(title: "Текст", icon: "quote.bubble", emphasized: model.lyrics != nil, accent: accent)
+                }.accessibilityLabel("Текст и караоке").accessibilityIdentifier("open-lyrics")
+            }
+            Rectangle().fill(.white.opacity(0.12)).frame(height: 1).accessibilityHidden(true)
+        }.buttonStyle(NowPlayingPressStyle())
     }
 }
 
-private struct PlayerScrubber: View {
-    @EnvironmentObject private var preferences: AppPreferences
-    @EnvironmentObject private var playback: PlaybackService
-    @State private var scrubbing = false
-    @State private var proposed = 0.0
-    @EnvironmentObject private var clock: PlaybackClock
-    var displayed: Double { scrubbing ? proposed : clock.position }
-    var body: some View {
-        VStack(spacing: 2) {
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.09)).frame(height: 4)
-                    Capsule().fill(preferences.accent).frame(width: geometry.size.width * min(1, max(0, displayed / max(1, playback.duration))), height: scrubbing ? 6 : 4)
-                }.frame(height: 22).contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                        scrubbing = true
-                        proposed = min(1, max(0, value.location.x / max(1, geometry.size.width))) * playback.duration
-                    }.onEnded { _ in playback.seek(to: proposed); scrubbing = false })
-            }.frame(height: 22)
-            HStack { Text(timeLabel(displayed)); Spacer(); Text(timeLabel(playback.duration)) }
-                .font(.system(size: 12).monospacedDigit()).foregroundStyle(.secondary)
-        }
-        .accessibilityElement(children: .ignore).accessibilityLabel("Позиция воспроизведения")
-        .accessibilityValue("\(timeLabel(displayed)) из \(timeLabel(playback.duration))")
-        .accessibilityAdjustableAction { direction in
-            if direction == .increment { playback.seek(to: playback.position + 5) }
-            else if direction == .decrement { playback.seek(to: playback.position - 5) }
-        }
-    }
-}
 
 private struct PlayerSettingsScreen: View {
     @EnvironmentObject private var playback: PlaybackService

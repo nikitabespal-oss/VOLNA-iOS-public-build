@@ -9,6 +9,9 @@ final class VolnaUITests: XCTestCase {
         let track = app.buttons["track-row-demo-1"].firstMatch
         XCTAssertTrue(track.waitForExistence(timeout: 10))
         XCTAssertFalse(app.alerts.firstMatch.exists, "Demo must not access the account Keychain or show a login error")
+        let home = app.scrollViews["music-scroll"].firstMatch
+        for _ in 0..<3 where !track.isHittable { home.swipeUp() }
+        XCTAssertTrue(track.isHittable)
         track.tap()
         let mini = app.buttons["mini-player-open"]
         XCTAssertTrue(mini.waitForExistence(timeout: 10))

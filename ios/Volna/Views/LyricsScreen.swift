@@ -8,63 +8,82 @@ struct LyricsScreen: View {
     @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @ScaledMetric(relativeTo: .title3) private var lyricScale = 24.0
     @AppStorage("lyricsAdjustment") private var adjustment = 0.0
     @State private var follow = true
     @State private var showTiming = false
     @State private var importing = false
     @State private var appearance = false
+    let playbackAccent: Color?
+
+    init(playbackAccent: Color? = nil) { self.playbackAccent = playbackAccent }
+    private var accent: Color { playbackAccent ?? preferences.accent }
+    private var animates: Bool { !reduceMotion && !preferences.settings.reduceAnimations }
+    private var byWords: Bool { preferences.settings.wordKaraoke && !dynamicType.isAccessibilitySize }
+    private var lyricSize: Double { min(68, preferences.settings.lyricsSize * lyricScale / 24) }
+
     var body: some View {
         NavigationStack {
             ZStack {
-                MusicBackdrop(song: playback.track, intensity: 0.6)
+                NowPlayingAtmosphere(track: playback.track, accent: accent)
                 VStack(spacing: 0) {
+                    lyricHeader
                     if let lyrics = model.lyrics, !lyrics.isEmpty {
                         let active = lyrics.activeIndex(at: clock.position, adjustment: adjustment)
                         ScrollViewReader { proxy in
                             ScrollView {
-                                LazyVStack(alignment: .leading, spacing: 24) {
+                                LazyVStack(alignment: .leading, spacing: 19) {
                                     ForEach(Array(lyrics.lines.enumerated()), id: \.element.id) { index, line in
                                         Button {
                                             if let start = line.start { playback.seek(to: max(0, start - adjustment)); follow = true }
                                         } label: {
                                             Group {
-                                                if preferences.settings.wordKaraoke, line.start != nil {
-                                                    KaraokeLine(segments: lyrics.wordSegments(line: index, duration: playback.duration), active: active == index, adjustment: adjustment)
+                                                if byWords, line.start != nil {
+                                                    KaraokeLine(segments: lyrics.wordSegments(line: index, duration: playback.duration), active: active == index, adjustment: adjustment, accent: accent)
                                                         .accessibilityIdentifier("karaoke-line-\(index)")
                                                 } else {
                                                     Text(line.text.isEmpty ? "•••" : line.text)
-                                                        .foregroundStyle(active == index || !lyrics.synchronized ? preferences.accent : .white.opacity(0.3))
+                                                        .foregroundStyle(active == index ? accent : !lyrics.synchronized ? Color.white : .white.opacity(0.60))
                                                         .frame(maxWidth: .infinity, alignment: preferences.settings.centerLyrics ? .center : .leading)
-                                                        .blur(radius: active == index || !lyrics.synchronized || reduceMotion || !preferences.settings.blurInactiveLyrics ? 0 : 0.55)
+                                                        .blur(radius: active == index || !lyrics.synchronized || !animates || !preferences.settings.blurInactiveLyrics ? 0 : 0.45)
                                                 }
                                             }
-                                            .font(.system(size: preferences.settings.lyricsSize, weight: .bold, design: preferences.settings.font.design))
+                                            .font(.system(size: lyricSize, weight: active == index ? .heavy : .semibold, design: preferences.settings.font.design))
                                             .multilineTextAlignment(preferences.settings.centerLyrics ? .center : .leading)
-                                            .scaleEffect(active == index && !reduceMotion && !preferences.settings.reduceAnimations ? 1.015 : 1, anchor: preferences.settings.centerLyrics ? .center : .leading)
-                                            .animation(reduceMotion || preferences.settings.reduceAnimations ? nil : .easeInOut(duration: 0.3), value: active == index)
+                                            .padding(.vertical, 3)
+                                            .padding(.leading, preferences.settings.centerLyrics ? 0 : 9)
+                                            .overlay(alignment: .leading) {
+                                                if active == index, !preferences.settings.centerLyrics {
+                                                    Capsule().fill(accent.opacity(0.72)).frame(width: 2)
+                                                        .allowsHitTesting(false).accessibilityHidden(true)
+                                                }
+                                            }
+                                            .animation(animates ? .easeInOut(duration: 0.22) : nil, value: active == index)
                                             .contentShape(Rectangle())
                                         }.buttonStyle(.plain).disabled(line.start == nil)
                                             .accessibilityLabel(line.text)
                                             .accessibilityHint(line.start == nil ? "" : "Перейти к этой строке")
                                             .id(line.id)
                                     }
-                                }.padding(.horizontal, 28).padding(.top, 80).padding(.bottom, 180)
+                                }.padding(.horizontal, 24).padding(.top, 30).padding(.bottom, 90)
                             }
                             .mask { LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
                             .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in follow = false })
                             .onChange(of: active, initial: true) { _, value in
                                 guard follow, let value else { return }
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.88)) { proxy.scrollTo(lyrics.lines[value].id, anchor: .center) }
+                                withAnimation(animates ? .smooth(duration: 0.26) : nil) { proxy.scrollTo(lyrics.lines[value].id, anchor: .center) }
                             }
                             .onChange(of: follow) { _, enabled in
-                                if enabled, let active { withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { proxy.scrollTo(lyrics.lines[active].id, anchor: .center) } }
+                                if enabled, let active { withAnimation(animates ? .smooth(duration: 0.26) : nil) { proxy.scrollTo(lyrics.lines[active].id, anchor: .center) } }
                             }
                         }
                         if !follow, lyrics.synchronized {
                             Button("К текущей строке", systemImage: "arrow.up.arrow.down") { follow = true }
-                                .font(.subheadline.bold()).padding(14).glassSurface(radius: 25).padding(.bottom, 12)
+                                .font(.subheadline.weight(.semibold)).padding(.horizontal, 13).frame(minHeight: 44)
+                                .background(.white.opacity(0.08), in: Capsule()).padding(.bottom, 9)
                         }
-                        Text(lyrics.synchronized && preferences.settings.wordKaraoke ? (lyrics.estimatedWordTiming ? "Караоке · по словам · приблизительно" : "Караоке · по словам") : lyrics.synchronized ? "Караоке · по строкам" : "Текст без временных меток")
+                        Text(lyrics.synchronized && byWords ? (lyrics.estimatedWordTiming ? "Караоке · по словам · приблизительно" : "Караоке · по словам") : lyrics.synchronized ? "Караоке · по строкам" : "Текст без временных меток")
                             .font(.caption).foregroundStyle(.secondary).padding(.bottom, 12)
                             .accessibilityHint(lyrics.estimatedWordTiming ? "Время слов рассчитано по строкам и может отличаться от вокала" : "Временные метки источника")
                     } else if model.lyricsLoading {
@@ -76,15 +95,7 @@ struct LyricsScreen: View {
                         Button("Открыть свой LRC или TXT") { importing = true }.font(.subheadline).foregroundStyle(.secondary)
                         Spacer()
                     }
-                    HStack(spacing: 14) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(playback.track?.title ?? "VOLNA").font(.subheadline.bold()).lineLimit(1)
-                            Text(playback.track?.artistName ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer()
-                        Button(action: playback.toggle) { Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill").font(.title3).frame(width: 44, height: 44) }.accessibilityLabel(playback.isPlaying ? "Пауза" : "Воспроизвести")
-                        Button { playback.next() } label: { Image(systemName: "forward.end.fill").frame(width: 44, height: 44) }.accessibilityLabel("Следующий трек")
-                    }.padding(.horizontal, 18).padding(.vertical, 8).glassSurface(radius: 30).padding(.horizontal, 20).padding(.bottom, 16)
+                    lyricTransport
                 }
             }
             .navigationTitle("Текст и караоке").navigationBarTitleDisplayMode(.inline)
@@ -127,6 +138,46 @@ struct LyricsScreen: View {
             }
         }
     }
+
+    private var lyricHeader: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                if let song = playback.track {
+                    ArtworkView(url: song.artworkURL, seed: song.id.value, radius: 5).frame(width: 43, height: 43)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("ТЕКСТ ТРЕКА").font(.caption2.weight(.semibold)).tracking(2.5).foregroundStyle(.secondary)
+                    Text(playback.track?.title ?? "VOLNA").font(.headline.weight(.bold)).lineLimit(2)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(.vertical, 13)
+            Rectangle().fill(.white.opacity(0.11)).frame(height: 1).accessibilityHidden(true)
+        }.padding(.horizontal, 20)
+    }
+
+    private var lyricTransport: some View {
+        VStack(spacing: 0) {
+            GeometryReader { geometry in
+                let length = playback.duration
+                let fraction = length.isFinite && length > 0 && clock.position.isFinite
+                    ? CGFloat(min(1, max(0, clock.position / length))) : 0
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(.white.opacity(0.12))
+                    Rectangle().fill(accent).frame(width: geometry.size.width * fraction)
+                }
+            }.frame(height: 1).accessibilityHidden(true)
+            HStack(spacing: 9) {
+                Text(timeLabel(clock.position)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button(action: playback.toggle) {
+                    Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill").font(.headline)
+                        .foregroundStyle(.black).frame(width: 45, height: 45).background(.white, in: Circle())
+                }.accessibilityLabel(playback.isPlaybackRequested ? "Пауза" : "Воспроизвести")
+                Button { playback.next() } label: {
+                    Image(systemName: "forward.end.fill").font(.headline).frame(width: 44, height: 44)
+                }.accessibilityLabel("Следующий трек")
+            }.buttonStyle(NowPlayingPressStyle()).padding(.vertical, 8)
+        }.padding(.horizontal, 20).padding(.bottom, 8)
+    }
 }
 
 private struct KaraokeLine: View {
@@ -136,6 +187,7 @@ private struct KaraokeLine: View {
     let segments: [KaraokeSegment]
     let active: Bool
     let adjustment: Double
+    let accent: Color
     var body: some View {
         if segments.isEmpty { Text("•••").foregroundStyle(.secondary) }
         else if active {
@@ -148,10 +200,10 @@ private struct KaraokeLine: View {
         WordFlow(spacing: 0, lineSpacing: 4, centered: preferences.settings.centerLyrics) {
             ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                 let progress = segment.progress(at: time)
-                Text(segment.text).foregroundStyle(.white.opacity(active ? 0.28 : 0.3))
+                Text(segment.text).foregroundStyle(.white.opacity(active ? 0.58 : 0.53))
                     .overlay(alignment: .leading) {
                         GeometryReader { geometry in
-                            Text(segment.text).foregroundStyle(preferences.accent)
+                            Text(segment.text).foregroundStyle(accent)
                                 .mask(alignment: .leading) { Rectangle().frame(width: geometry.size.width * progress) }
                         }
                     }.fixedSize()

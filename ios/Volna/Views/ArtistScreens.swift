@@ -95,9 +95,9 @@ import SwiftUI
     private func reload() async { await browser.load(id: id, api: model.api, isDemo: model.isDemo) }
 
     private func profileContent(_ page: ArtistPage) -> some View {
-        VStack(alignment: .leading, spacing: 26) {
+        VStack(alignment: .leading, spacing: 17) {
             ArtistHero(artist: page.artist, isDemo: model.isDemo)
-            VStack(alignment: .leading, spacing: 27) {
+            VStack(alignment: .leading, spacing: VolnaType.sectionGap + 3) {
                 artistActions(page)
                 if browser.profileFailed {
                     Label("Не удалось обновить страницу. Показаны предыдущие данные.", systemImage: "wifi.exclamationmark")
@@ -125,16 +125,21 @@ import SwiftUI
         let tracks = page.popularTracks ?? []
         return HStack(spacing: 10) {
             Button { model.play(tracks) } label: {
-                Label("Слушать", systemImage: "play.fill").font(.headline.weight(.semibold))
-                    .foregroundStyle(.black).frame(maxWidth: .infinity, minHeight: 52)
-                    .padding(.horizontal, 12).background(.white, in: Capsule())
+                HStack(spacing: 12) {
+                    Image(systemName: "play.fill").font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.black).frame(width: 46, height: 46).background(.white, in: Circle())
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Слушать").font(.headline.weight(.bold)).foregroundStyle(.white)
+                        Text("Популярные треки").font(.caption).foregroundStyle(VolnaType.metadata)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(minHeight: 54).contentShape(Rectangle())
             }.buttonStyle(ArtistPressStyle()).disabled(tracks.isEmpty).opacity(tracks.isEmpty ? 0.45 : 1)
                 .accessibilityIdentifier("artist-play-top-tracks")
             if !model.isDemo, !id.isEmpty, id.utf8.allSatisfy({ (48...57).contains($0) }),
                let url = URL(string: "https://music.yandex.ru/artist/\(id)") {
                 ShareLink(item: url) {
                     Image(systemName: "square.and.arrow.up").font(.headline).frame(width: 52, height: 52)
-                        .background(.white.opacity(0.08), in: Circle())
+                        .background(VolnaType.panelFill, in: RoundedRectangle(cornerRadius: 9))
                 }.buttonStyle(ArtistPressStyle()).accessibilityLabel("Поделиться страницей артиста")
             }
         }
@@ -253,7 +258,7 @@ import SwiftUI
         let guestIDs = artistGuestIDs(browser.catalog)
         TrackingScrollView(isDetail: true) {
             VStack(alignment: .leading, spacing: 19) {
-                ArtistSectionTitle(kicker: artist.name, title: "Все релизы")
+                VolnaEditorialHeader(kicker: artist.name, title: "Все релизы")
                 catalogControls
                 filters
                 catalogStatus
@@ -295,7 +300,7 @@ import SwiftUI
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").frame(width: 34, height: 44) }
                     .buttonStyle(.plain).accessibilityLabel("Очистить поиск релизов")
             }
-        }.padding(.horizontal, 12).frame(minHeight: 47).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
+        }.padding(.horizontal, 12).frame(minHeight: 47).volnaPanel(radius: 8)
     }
 
     private var sortMenu: some View {
@@ -306,7 +311,7 @@ import SwiftUI
         } label: {
             Label(sorting.artistTitle, systemImage: "arrow.up.arrow.down")
                 .font(.subheadline.weight(.semibold)).fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, 11).frame(minHeight: 47).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
+                .padding(.horizontal, 11).frame(minHeight: 47).volnaPanel(radius: 8)
         }.accessibilityLabel("Сортировка: \(sorting.artistTitle)").accessibilityIdentifier("artist-release-sort")
     }
 
@@ -317,9 +322,11 @@ import SwiftUI
                     Button { filter = item } label: {
                         Text(item.artistTitle).font(.subheadline.weight(.semibold))
                             .fixedSize(horizontal: true, vertical: false)
-                            .foregroundStyle(item == filter ? Color.black : Color.primary)
-                            .padding(.horizontal, 15).frame(minHeight: 44)
-                            .background(item == filter ? Color.white : Color.white.opacity(0.075), in: Capsule())
+                            .foregroundStyle(item == filter ? Color.white : VolnaType.metadata)
+                            .padding(.horizontal, 5).frame(minHeight: 44)
+                            .overlay(alignment: .bottom) {
+                                Rectangle().fill(item == filter ? preferences.accent : Color.clear).frame(height: 1.5)
+                            }
                     }.buttonStyle(ArtistPressStyle())
                         .accessibilityAddTraits(item == filter ? [.isSelected] : [])
                 }
@@ -358,31 +365,33 @@ import SwiftUI
 private struct ArtistHero: View {
     let artist: Artist
     let isDemo: Bool
-    @ScaledMetric(relativeTo: .largeTitle) private var heading = 52.0
+    @EnvironmentObject private var preferences: AppPreferences
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @ScaledMetric(relativeTo: .largeTitle) private var heading = 60.0
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            ArtistPortrait(artist: artist).frame(height: 336)
+            ArtistPortrait(artist: artist).frame(height: dynamicType.isAccessibilitySize ? 401 : 355)
             LinearGradient(stops: [
-                .init(color: .black.opacity(0.04), location: 0),
-                .init(color: .black.opacity(0.08), location: 0.34),
-                .init(color: .black.opacity(0.66), location: 0.78),
-                .init(color: .black.opacity(0.95), location: 1)
+                .init(color: .clear, location: 0),
+                .init(color: .black.opacity(0.02), location: 0.42),
+                .init(color: .black.opacity(0.52), location: 0.77),
+                .init(color: preferences.background, location: 1)
             ], startPoint: .top, endPoint: .bottom)
+            .allowsHitTesting(false)
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Circle().fill(.white).frame(width: 5, height: 5).accessibilityHidden(true)
-                    Text(isDemo ? "ДЕМО · АРТИСТ" : "АРТИСТ").font(.caption.weight(.bold)).tracking(3)
-                }.foregroundStyle(.white.opacity(0.82))
+                    Rectangle().fill(preferences.accent).frame(width: 15, height: 1.5).accessibilityHidden(true)
+                    VolnaType.label(isDemo ? "Демо · артист" : "Артист")
+                }
                 Text(artist.name)
-                    .font(.system(size: min(heading, 82), weight: .heavy)).tracking(-1.6)
+                    .font(.system(size: min(heading, 86), weight: .heavy)).tracking(-2.2)
                     .lineLimit(3).minimumScaleFactor(0.5).foregroundStyle(.white)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("artist-name-\(artist.id.value)")
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).padding(.bottom, 22)
+            }.frame(maxWidth: .infinity, alignment: .leading).pagePadding().padding(.bottom, 17)
         }
         .frame(maxWidth: .infinity)
-        .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.11)).frame(height: 1).accessibilityHidden(true) }
     }
 }
 
@@ -400,22 +409,22 @@ private struct ArtistFeaturedRelease: View {
                     HStack(alignment: .center, spacing: 15) { cover; details }
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
-                .padding(14).background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 22))
-                .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.13), lineWidth: 1) }
+                .padding(.vertical, 12)
+                .overlay(alignment: .top) { Rectangle().fill(VolnaType.hairline).frame(height: 1).allowsHitTesting(false) }
+                .overlay(alignment: .bottom) { Rectangle().fill(VolnaType.hairline).frame(height: 1).allowsHitTesting(false) }
         }.buttonStyle(ArtistPressStyle()).accessibilityElement(children: .combine)
             .accessibilityIdentifier("artist-featured-release")
     }
 
     private var cover: some View {
-        ArtworkView(url: album.artworkURL, seed: album.id.value, radius: 11).frame(width: 82, height: 82)
+        ArtworkView(url: album.artworkURL, seed: album.id.value, radius: 5).frame(width: 85, height: 85)
     }
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(certain ? "Новый релиз" : "Свежий по доступным данным")
-                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            VolnaType.label(certain ? "Новый релиз" : "Свежий по доступным данным")
             HStack(alignment: .center, spacing: 8) {
-                Text(album.title).font(.headline).lineLimit(3)
+                Text(album.title).font(.title3.weight(.bold)).lineLimit(3)
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up.right").font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary).accessibilityHidden(true)
@@ -434,14 +443,14 @@ private struct ArtistReleaseCard: View {
     var body: some View {
         NavigationLink(value: MusicRoute.album(album.id.value)) {
             VStack(alignment: .leading, spacing: 8) {
-                ArtworkView(url: album.artworkURL, seed: album.id.value, radius: 13)
+                ArtworkView(url: album.artworkURL, seed: album.id.value, radius: 6)
                     .aspectRatio(1, contentMode: .fit)
                 Text(album.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                 Text(album.releaseDateLabel.map { "\(category) · \($0)" } ?? category)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(8).background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 18))
-                .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.07), lineWidth: 1) }
+                .padding(.bottom, 9)
+                .overlay(alignment: .bottom) { Rectangle().fill(VolnaType.hairline).frame(height: 1).allowsHitTesting(false) }
         }.buttonStyle(ArtistPressStyle()).accessibilityElement(children: .combine)
             .accessibilityIdentifier("artist-release-\(album.id.value)")
     }
@@ -501,16 +510,15 @@ struct ArtistCard: View {
     var body: some View {
         NavigationLink(value: MusicRoute.artist(artist.id.value)) {
             VStack(alignment: .leading, spacing: 9) {
-                ArtistPortrait(artist: artist, radius: 11).aspectRatio(1, contentMode: .fit)
+                ArtistPortrait(artist: artist, radius: 5).aspectRatio(1, contentMode: .fit)
                 HStack(spacing: 6) {
                     Text(artist.name).font(.subheadline.weight(.semibold)).lineLimit(2)
                     Spacer(minLength: 0)
                     Image(systemName: "arrow.up.right").font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary).accessibilityHidden(true)
                 }.frame(maxWidth: .infinity, minHeight: 27, alignment: .leading)
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 17))
-                .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(.white.opacity(0.10), lineWidth: 1) }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 6)
+                .overlay(alignment: .bottom) { Rectangle().fill(VolnaType.hairline).frame(height: 1).allowsHitTesting(false) }
         }.buttonStyle(ArtistPressStyle()).accessibilityElement(children: .combine)
             .accessibilityIdentifier("artist-card-\(artist.id.value)")
     }
@@ -532,8 +540,8 @@ private struct ArtistSectionTitle: View {
     let title: String
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(kicker.uppercased()).font(.caption2.weight(.bold)).tracking(2.2).foregroundStyle(.secondary)
-            Text(title).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+            VolnaType.label(kicker)
+            Text(title).font(.title.weight(.bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
         }
     }
 }

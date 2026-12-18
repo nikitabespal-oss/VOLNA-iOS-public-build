@@ -62,45 +62,68 @@ struct MomentsScreen: View {
 
 struct QueueScreen: View {
     @EnvironmentObject private var playback: PlaybackService
+    @EnvironmentObject private var preferences: AppPreferences
+    let playbackAccent: Color?
+
+    init(playbackAccent: Color? = nil) { self.playbackAccent = playbackAccent }
+    private var accent: Color { playbackAccent ?? preferences.accent }
     private var editable: Bool { playback.canUseLocalFeatures && !playback.isWave }
     private var entries: [QueueEntry] { playback.queue.entries }
     private var upcoming: [QueueEntry] { Array(entries.dropFirst(playback.queue.index + 1)) }
 
     var body: some View {
         List {
+            QueueHeadline(kicker: playback.isWave ? "Режим Волны" : "Порядок воспроизведения",
+                          title: "Очередь", detail: entries.isEmpty ? "Пока без треков" : "В списке: \(entries.count)")
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
             if playback.isWave { waveQueue }
             else if entries.isEmpty {
                 StatusCard(title: "Очередь пока пуста", icon: "list.bullet", detail: "В меню трека нажми «Играть следующим» или запусти альбом.")
                     .listRowBackground(Color.clear)
             } else {
                 if entries.indices.contains(playback.queue.index) {
-                    Section("В плеере") { queueRow(entries[playback.queue.index], current: true) }
+                    Section {
+                        queueRow(entries[playback.queue.index], current: true)
+                    } header: { header("В плеере") }
                 }
                 Section {
-                    if upcoming.isEmpty { Text("Больше треков нет").foregroundStyle(.secondary) }
+                    if upcoming.isEmpty { Text("Больше треков нет").foregroundStyle(.secondary).listRowBackground(Color.clear) }
                     ForEach(upcoming) { entry in
                         queueRow(entry, current: false).moveDisabled(!editable).deleteDisabled(!editable)
                     }
                     .onMove { from, to in playback.moveUpcoming(from, to: to) }
                     .onDelete { playback.removeUpcoming($0) }
-                } header: { Text("Дальше") } footer: {
+                } header: {
+                    header("Дальше", count: upcoming.count)
+                } footer: {
                     if editable { Text("Добавляй треки через ···. Порядок и позиция сохраняются на этом iPhone, без автозапуска.") }
                 }
                 if playback.queue.index > 0 {
-                    Section("Ранее") {
+                    Section {
                         ForEach(entries.prefix(playback.queue.index)) { entry in queueRow(entry, current: false) }
-                    }
+                    } header: { header("Ранее") }
                 }
             }
         }
-        .navigationTitle("Очередь")
-        .scrollContentBackground(.hidden)
-        .background(.black)
+        .listStyle(.plain)
+        .navigationTitle("Очередь").navigationBarTitleDisplayMode(.inline)
+        .scrollContentBackground(.hidden).background(preferences.background)
+        .tint(accent)
         .toolbar {
             if editable && !upcoming.isEmpty {
                 ToolbarItem(placement: .topBarLeading) { EditButton() }
             }
         }
+    }
+
+    private func header(_ title: String, count: Int? = nil) -> some View {
+        HStack(spacing: 10) {
+            Text(title.uppercased()).font(.caption2.weight(.semibold)).tracking(2.4)
+            Spacer()
+            if let count { Text("\(count)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary) }
+        }.foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 5).padding(.bottom, 2).background(preferences.background)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var waveQueue: some View {
@@ -110,8 +133,9 @@ struct QueueScreen: View {
             }
             if playback.hasSavedManualQueue {
                 Button("Вернуться к своей очереди", systemImage: "arrow.uturn.backward") { playback.restoreManualQueue() }
+                    .listRowBackground(Color.clear)
             }
-        } header: { Text("Моя волна") } footer: { Text("Подбор Волны не редактируется. Своя очередь хранится отдельно.") }
+        } header: { header("Моя волна") } footer: { Text("Подбор Волны не редактируется. Своя очередь хранится отдельно.") }
     }
 
     private func queueRow(_ entry: QueueEntry, current: Bool) -> some View {
@@ -119,14 +143,27 @@ struct QueueScreen: View {
             if let index = entries.firstIndex(where: { $0.id == entry.id }) { playback.select(index) }
         } label: {
             HStack(spacing: 12) {
-                ArtworkView(url: entry.track.artworkURL, seed: entry.track.id.value, radius: 10).frame(width: 44, height: 44)
+                ArtworkView(url: entry.track.artworkURL, seed: entry.track.id.value, radius: 5)
+                    .frame(width: current ? 52 : 43, height: current ? 52 : 43)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(entry.track.title).font(.headline).lineLimit(1)
-                    Text(entry.track.artistName).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 3)
-                if current { Image(systemName: "waveform").foregroundStyle(.white).accessibilityHidden(true) }
-            }.padding(.vertical, 3)
-        }.buttonStyle(.plain).accessibilityAddTraits(current ? [.isSelected] : [])
+                    Text(entry.track.title).font((current ? Font.title3 : .headline).weight(.bold)).lineLimit(2)
+                    Text(entry.track.artistName).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if current { Image(systemName: "waveform").foregroundStyle(accent).accessibilityHidden(true) }
+            }.padding(.vertical, 7).frame(minHeight: 55).contentShape(Rectangle())
+        }.buttonStyle(NowPlayingPressStyle()).accessibilityAddTraits(current ? [.isSelected] : [])
+            .listRowBackground(current ? accent.opacity(0.06) : Color.clear)
+            .listRowSeparatorTint(.white.opacity(0.10))
+    }
+}
+
+private struct QueueHeadline: View {
+    let kicker: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        VolnaEditorialHeader(kicker: kicker, title: title, subtitle: detail)
+            .padding(.top, 8).padding(.bottom, 12).accessibilityIdentifier("now-playing-queue-heading")
     }
 }

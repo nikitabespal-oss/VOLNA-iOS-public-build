@@ -14,31 +14,28 @@ struct SettingsScreen: View {
 
     var body: some View {
         NavigationStack {
-            SettingsPage(title: "Настройки", largeTitle: true) {
-                accountSection
-                Section("Оформление") {
-                    NavigationLink { AppearanceSettingsScreen() } label: { Label("Тема, цвет и шрифт", systemImage: "paintpalette") }
-                    NavigationLink { HomeLayoutScreen() } label: { Label("Конструктор главной", systemImage: "square.grid.2x2") }
-                    NavigationLink { PlayerAppearanceScreen() } label: { Label("Экран плеера", systemImage: "play.rectangle") }
-                    NavigationLink { MiniPlayerSettingsScreen() } label: { Label("Мини-плеер и навигация", systemImage: "rectangle.bottomthird.inset.filled") }
-                    NavigationLink { PresetsScreen() } label: { Label("Мои стили", systemImage: "square.stack.3d.up") }
+            ScrollView {
+                VStack(alignment: .leading, spacing: VolnaType.sectionGap) {
+                    VolnaEditorialHeader(kicker: "VOLNA / КАБИНЕТ", title: "Настройки",
+                                         subtitle: "Управляй тем, как звучит и выглядит VOLNA.")
+                    NavigationLink { AppearanceSettingsScreen() } label: { studioEntrance }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Тема, цвет и шрифт")
+                        .accessibilityHint("Открывает Студию стиля")
+                        .accessibilityIdentifier("style-studio-entry")
+                    customization
+                    audio
+                    accountSection
+                    data
+                    footer
                 }
-                Section("Музыка") {
-                    NavigationLink { AudioSettingsScreen() } label: { Label("Воспроизведение и таймер", systemImage: "waveform") }
-                    NavigationLink { LyricsSettingsScreen() } label: { Label("Тексты и караоке", systemImage: "text.quote") }
-                    Button { waveSettings = true } label: { Label("Настроить Мою волну", systemImage: "slider.horizontal.3") }
-                    NavigationLink { WaveRecipesScreen(showsDone: false, onRequiresLogin: onRequiresLogin) } label: { Label("Мои волны", systemImage: "square.stack") }
-                }
-                Section("Данные") {
-                    NavigationLink { StorageSettingsScreen() } label: { Label("Кэш и история", systemImage: "internaldrive") }
-                    Button("Сбросить оформление", role: .destructive) { confirmReset = true }
-                }
-                Section("VOLNA \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.0")") {
-                    Link("Yandex Music API", destination: URL(string: "https://github.com/MarshalX/yandex-music-api")!)
-                    if model.account == nil, !model.isDemo { Button("Открыть демо") { model.enterDemo(); dismiss() } }
-                    if model.account != nil || model.isDemo { Button(model.isDemo ? "Выйти из демо" : "Выйти из аккаунта", role: .destructive) { confirmLogout = true } }
-                }
+                .pagePadding()
+                .padding(.top, 21)
+                .padding(.bottom, 32)
             }
+            .background(preferences.background)
+            .navigationTitle("Настройки")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Готово") { dismiss() } } }
             .confirmationDialog("Сбросить оформление?", isPresented: $confirmReset, titleVisibility: .visible) {
                 Button("Сбросить", role: .destructive) { preferences.reset() }
@@ -51,94 +48,395 @@ struct SettingsScreen: View {
             }
         }
     }
-    @ViewBuilder private var accountSection: some View {
-        Section("Аккаунт") {
-            if let account = model.account?.account {
-                Label(account.displayName ?? account.login ?? "Яндекс", systemImage: "person.crop.circle")
-                Text("UID: \(account.uid.value)").font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text(model.isDemo ? "Демонстрационный режим" : "Вход не выполнен").foregroundStyle(.secondary)
-                Button("Войти через Яндекс", action: onRequiresLogin)
+
+    private var studioEntrance: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack(alignment: .top) {
+                VolnaType.label("ВИЗУАЛЬНЫЙ ПУЛЬТ")
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.up.right").font(.callout.weight(.medium))
+                    .foregroundStyle(preferences.accent)
+                    .padding(9)
+                    .background(VolnaType.raisedFill, in: Circle())
+            }
+            StudioSignal(color: preferences.accent, mode: .line).frame(height: 37)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Студия стиля").font(.title2.weight(.bold)).tracking(-0.5)
+                Text("Тема, цвет и шрифт").font(.subheadline).foregroundStyle(VolnaType.metadata)
             }
         }
+        .padding(17)
+        .volnaPanel(emphasis: true)
+        .contentShape(RoundedRectangle(cornerRadius: 24))
+    }
+
+    private var customization: some View {
+        SettingsHubSection(index: "01", title: "Интерфейс") {
+            NavigationLink { HomeLayoutScreen() } label: {
+                SettingsHubRow("Конструктор главной", detail: "Разделы и их порядок", icon: "square.grid.2x2")
+            }
+            NavigationLink { PlayerAppearanceScreen() } label: {
+                SettingsHubRow("Экран плеера", detail: "Обложка, фон и подписи", icon: "play.rectangle")
+            }
+            NavigationLink { MiniPlayerSettingsScreen() } label: {
+                SettingsHubRow("Мини-плеер и навигация", icon: "rectangle.bottomthird.inset.filled")
+            }
+            NavigationLink { PresetsScreen() } label: {
+                SettingsHubRow("Мои стили", detail: "Сохранение, импорт и экспорт", icon: "square.stack.3d.up")
+            }
+            .accessibilityLabel("Мои стили")
+        }
+    }
+
+    private var audio: some View {
+        SettingsHubSection(index: "02", title: "Звук") {
+            NavigationLink { AudioSettingsScreen() } label: {
+                SettingsHubRow("Воспроизведение и таймер", detail: "Качество звука и таймер сна", icon: "waveform")
+            }
+            NavigationLink { LyricsSettingsScreen() } label: {
+                SettingsHubRow("Тексты и караоке", icon: "text.quote")
+            }
+            Button { waveSettings = true } label: {
+                SettingsHubRow("Настроить Мою волну", icon: "slider.horizontal.3")
+            }
+            NavigationLink { WaveRecipesScreen(showsDone: false, onRequiresLogin: onRequiresLogin) } label: {
+                SettingsHubRow("Мои волны", icon: "square.stack")
+            }
+            .accessibilityLabel("Мои волны")
+        }
+    }
+
+    private var accountSection: some View {
+        SettingsHubSection(index: "03", title: "Аккаунт") {
+            if let account = model.account?.account {
+                SettingsHubRow(account.displayName ?? account.login ?? "Яндекс", detail: "Яндекс · UID \(account.uid.value)",
+                               icon: "person.crop.circle", arrow: false)
+            } else {
+                Button(action: onRequiresLogin) {
+                    SettingsHubRow("Войти через Яндекс", detail: model.isDemo ? "Демонстрационный режим" : "Вход не выполнен",
+                                   icon: "person.crop.circle")
+                }
+                .accessibilityLabel("Войти через Яндекс")
+            }
+
+            if model.account != nil || model.isDemo {
+                Button(role: .destructive) { confirmLogout = true } label: {
+                    SettingsHubRow(model.isDemo ? "Выйти из демо" : "Выйти из аккаунта", icon: "rectangle.portrait.and.arrow.right", arrow: false)
+                }
+                .accessibilityLabel(model.isDemo ? "Выйти из демо" : "Выйти из аккаунта")
+            } else {
+                Button { model.enterDemo(); dismiss() } label: {
+                    SettingsHubRow("Открыть демо", icon: "headphones.circle")
+                }
+            }
+        }
+    }
+
+    private var data: some View {
+        SettingsHubSection(index: "04", title: "Данные") {
+            NavigationLink { StorageSettingsScreen() } label: {
+                SettingsHubRow("Кэш и история", icon: "internaldrive")
+            }
+            Button(role: .destructive) { confirmReset = true } label: {
+                SettingsHubRow("Сбросить оформление", icon: "arrow.counterclockwise", arrow: false)
+            }
+        }
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                VolnaType.label("VOLNA / \(version)")
+            }
+            if let source = URL(string: "https://github.com/MarshalX/yandex-music-api") {
+                Link(destination: source) {
+                    Label("Yandex Music API", systemImage: "arrow.up.right")
+                        .font(.footnote.weight(.medium)).frame(minHeight: 44, alignment: .leading)
+                }
+            }
+        }
+    }
+}
+
+private struct SettingsHubSection<Content: View>: View {
+    let index: String
+    let title: String
+    let content: Content
+    init(index: String, title: String, @ViewBuilder content: () -> Content) {
+        self.index = index; self.title = title; self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                VolnaType.label(index)
+                Text(title).font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+            }
+            VStack(spacing: 0) { content }
+                .buttonStyle(.plain)
+                .volnaPanel(radius: 18)
+        }
+    }
+}
+
+private struct SettingsHubRow: View {
+    let title: String
+    let detail: String?
+    let icon: String
+    let arrow: Bool
+    init(_ title: String, detail: String? = nil, icon: String, arrow: Bool = true) {
+        self.title = title; self.detail = detail; self.icon = icon; self.arrow = arrow
+    }
+
+    var body: some View {
+        HStack(spacing: 11) {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(VolnaType.metadata)
+                .frame(width: 33, height: 33)
+                .background(VolnaType.raisedFill, in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail {
+                    Text(detail).font(.caption).foregroundStyle(VolnaType.metadata)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 3)
+            if arrow {
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+                    .foregroundStyle(VolnaType.metadata).accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 11)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 50)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(VolnaType.hairline).frame(height: 0.6)
+                .padding(.leading, 56).padding(.trailing, 12).allowsHitTesting(false)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityHint(detail ?? "")
     }
 }
 
 private struct SettingsPage<Content: View>: View {
     @EnvironmentObject private var preferences: AppPreferences
     let title: String
-    var largeTitle = false
     let content: Content
-    init(title: String, largeTitle: Bool = false, @ViewBuilder content: () -> Content) { self.title = title; self.largeTitle = largeTitle; self.content = content() }
+    init(title: String, @ViewBuilder content: () -> Content) {
+        self.title = title; self.content = content()
+    }
+
     var body: some View {
-        Form { content }.scrollContentBackground(.hidden).background(preferences.background)
-            .navigationTitle(title).navigationBarTitleDisplayMode(largeTitle ? .large : .inline)
+        Form {
+            Section {
+                VolnaEditorialHeader(kicker: "VOLNA / НАСТРОЙКИ", title: title, subtitle: subtitle)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 15, leading: 0, bottom: 11, trailing: 0))
+            }
+            content
+        }
+        .scrollContentBackground(.hidden)
+        .background(preferences.background)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(preferences.accent)
+    }
+
+    private var subtitle: String? {
+        switch title {
+        case "Экран плеера": return "Фон, яркость и подписи полноэкранного плеера."
+        case "Мини-плеер и навигация": return "Как выглядит нижняя панель и когда её видно."
+        case "Воспроизведение": return "Выбери качество звука и настрой таймер сна."
+        case "Тексты и караоке": return "Настрой чтение, подсветку и синхронизацию строк."
+        case "Кэш и история": return "Проверь, что сохранено на этом устройстве."
+        case "Мои стили": return "Сохраняй оформление и переноси его между устройствами."
+        default: return nil
+        }
     }
 }
 
 private struct AppearanceSettingsScreen: View {
     @EnvironmentObject private var preferences: AppPreferences
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var hexDraft = ""
     @FocusState private var hexFocused: Bool
+
     var body: some View {
-        SettingsPage(title: "Оформление") {
-            Section {
-                StyleLivePreview(accent: preferences.accentColor(hex: AccentRGB.canonical(hexDraft) ?? preferences.settings.customAccentHex))
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-            }
-            Section("Тема") {
-                Picker("Фон", selection: $preferences.settings.skin) { ForEach(AppSkin.allCases, id: \.self) { Text($0.title).tag($0) } }
-                Picker("Готовый акцент", selection: builtInAccent) {
-                    ForEach(AppAccent.allCases, id: \.self) { color in Label(color.title, systemImage: "circle.fill").foregroundStyle(color.color).tag(color) }
-                }.accessibilityIdentifier("accent-picker")
-                Picker("Шрифт", selection: $preferences.settings.font) { ForEach(AppFont.allCases, id: \.self) { Text($0.title).tag($0) } }
-            }
-            Section {
-                HStack(spacing: 10) {
-                    TextField("#B491FF", text: $hexDraft)
-                        .font(.body.monospaced()).textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled().focused($hexFocused).submitLabel(.done)
-                        .accessibilityLabel("Цвет HEX").accessibilityIdentifier("custom-accent-hex")
-                        .onSubmit(applyHex)
-                    Button("Применить", action: applyHex).buttonStyle(.borderless)
-                        .disabled(AccentRGB.canonical(hexDraft) == nil)
+        ScrollView {
+            VStack(alignment: .leading, spacing: VolnaType.sectionGap) {
+                VolnaEditorialHeader(kicker: "VOLNA / ВИЗУАЛЬНЫЙ ПУЛЬТ", title: "Студия стиля",
+                                     subtitle: "Собери свой интерфейс и посмотри, как он будет выглядеть в плеере.")
+                StyleLivePreview(
+                    accent: preferences.accentColor(hex: AccentRGB.canonical(hexDraft) ?? preferences.settings.customAccentHex),
+                    colorName: AccentRGB.canonical(hexDraft) ?? preferences.settings.customAccentHex ?? preferences.settings.accent.title
+                )
+                WholeRowSwitch(title: "Liquid Glass", isOn: $preferences.settings.glass)
+                    .padding(.horizontal, 12).frame(minHeight: 50)
+                    .volnaPanel(radius: 14)
+                    .accessibilityIdentifier("glass-toggle")
+                palette
+                surfaces
+                motion
+                NavigationLink { PresetsScreen() } label: {
+                    SettingsHubRow("Сохранить или поделиться стилем", detail: "Своя коллекция и перенос через JSON", icon: "square.stack.3d.up")
+                        .volnaPanel(radius: 18)
                 }
-                if preferences.settings.customAccentHex != nil {
-                    Button("Вернуть готовый акцент") { preferences.settings.customAccentHex = nil; hexDraft = "" }
-                }
-            } header: {
-                Label("Свой цвет", systemImage: "eyedropper.halffull")
-            } footer: {
-                Text("Шесть символов HEX. Предпросмотр обновляется сразу, а очень тёмный цвет осветляется для читаемости.")
+                .buttonStyle(.plain)
+                .accessibilityLabel("Сохранить или поделиться стилем")
             }
-            Section("Поверхности и обложки") {
-                WholeRowSwitch(title: "Liquid Glass", isOn: $preferences.settings.glass).accessibilityIdentifier("glass-toggle")
-                SettingsSlider(title: "Непрозрачность без стекла", value: $preferences.settings.surfaceOpacity, range: 0.04...0.35, multiplier: 100, suffix: "%").disabled(preferences.settings.glass)
-                SettingsSlider(title: "Скругление обложек", value: $preferences.settings.coverRadius, range: 0...28, suffix: " пт")
-                Toggle("Компактные строки треков", isOn: $preferences.settings.compactRows)
-            }
-            Section("Движение") {
-                Toggle("Уменьшить анимации", isOn: $preferences.settings.reduceAnimations)
-                Toggle("Анимация волны", isOn: $preferences.settings.animateWave)
-                SettingsSlider(title: "Скорость волны", value: $preferences.settings.waveSpeed, range: 0.4...2, multiplier: 100, suffix: "%").disabled(!preferences.settings.animateWave || preferences.settings.reduceAnimations)
-                Toggle("Тактильный отклик", isOn: $preferences.settings.haptics)
-            }
-            Section {
-                NavigationLink { PresetsScreen() } label: { Label("Сохранить или поделиться стилем", systemImage: "square.stack.3d.up") }
-            }
+            .pagePadding().padding(.top, 21).padding(.bottom, 32)
         }
+        .background(preferences.background)
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle("Оформление")
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear { hexDraft = preferences.settings.customAccentHex ?? "" }
     }
 
-    private var builtInAccent: Binding<AppAccent> {
-        Binding(get: { preferences.settings.accent }, set: { value in
+    private var palette: some View {
+        StudioSection(index: "01", title: "Подпись интерфейса") {
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Акцент").font(.subheadline.weight(.semibold))
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: dynamicTypeSize.isAccessibilitySize ? 108 : 82), spacing: 7)], spacing: 7) {
+                    ForEach(AppAccent.allCases, id: \.self) { accentSwatch($0) }
+                }
+                .accessibilityIdentifier("accent-picker")
+            }
+            Rectangle().fill(VolnaType.hairline).frame(height: 1).accessibilityHidden(true)
+            Text("Свой цвет").font(.subheadline.weight(.semibold))
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) { hexField; applyButton }
+            } else {
+                HStack(spacing: 8) { hexField; applyButton }
+            }
+            Text("Шесть символов HEX. Очень тёмные оттенки осветляются для читаемости.")
+                .font(.footnote).foregroundStyle(VolnaType.metadata)
+            if preferences.settings.customAccentHex != nil {
+                Button("Вернуть готовый акцент") { preferences.settings.customAccentHex = nil; hexDraft = "" }
+                    .buttonStyle(.plain).foregroundStyle(preferences.accent)
+                    .frame(minHeight: 44, alignment: .leading)
+            }
+            Rectangle().fill(VolnaType.hairline).frame(height: 1).accessibilityHidden(true)
+            studioMenu("Фон", value: preferences.settings.skin.title, icon: "circle.lefthalf.filled") {
+                ForEach(AppSkin.allCases, id: \.self) { option in
+                    Button { preferences.settings.skin = option } label: {
+                        optionLabel(option.title, selected: preferences.settings.skin == option)
+                    }
+                }
+            }
+            studioMenu("Шрифт", value: preferences.settings.font.title, icon: "textformat") {
+                ForEach(AppFont.allCases, id: \.self) { option in
+                    Button { preferences.settings.font = option } label: {
+                        optionLabel(option.title, selected: preferences.settings.font == option)
+                    }
+                }
+            }
+        }
+    }
+
+    private var surfaces: some View {
+        StudioSection(index: "02", title: "Поверхности и обложки") {
+            SettingsSlider(title: "Непрозрачность без стекла", value: $preferences.settings.surfaceOpacity, range: 0.04...0.35, multiplier: 100, suffix: "%")
+                .disabled(preferences.settings.glass)
+            SettingsSlider(title: "Скругление обложек", value: $preferences.settings.coverRadius, range: 0...28, suffix: " пт")
+            Toggle("Компактные строки треков", isOn: $preferences.settings.compactRows)
+                .frame(minHeight: 44)
+        }
+    }
+
+    private var motion: some View {
+        StudioSection(index: "03", title: "Движение") {
+            Toggle("Уменьшить анимации", isOn: $preferences.settings.reduceAnimations).frame(minHeight: 44)
+            Toggle("Анимация волны", isOn: $preferences.settings.animateWave).frame(minHeight: 44)
+            SettingsSlider(title: "Скорость волны", value: $preferences.settings.waveSpeed, range: 0.4...2, multiplier: 100, suffix: "%")
+                .disabled(!preferences.settings.animateWave || preferences.settings.reduceAnimations)
+            Toggle("Тактильный отклик", isOn: $preferences.settings.haptics).frame(minHeight: 44)
+        }
+    }
+
+    private var hexField: some View {
+        TextField("#B491FF", text: $hexDraft)
+            .font(.system(.body, design: .monospaced))
+            .textInputAutocapitalization(.characters)
+            .autocorrectionDisabled()
+            .focused($hexFocused).submitLabel(.done).onSubmit(applyHex)
+            .padding(.horizontal, 12).frame(minHeight: 44)
+            .volnaPanel(radius: 11)
+            .accessibilityLabel("Цвет HEX")
+            .accessibilityIdentifier("custom-accent-hex")
+    }
+
+    private var applyButton: some View {
+        Button("Применить", action: applyHex)
+            .font(.subheadline.weight(.semibold))
+            .buttonStyle(.bordered)
+            .frame(minHeight: 44)
+            .disabled(AccentRGB.canonical(hexDraft) == nil)
+    }
+
+    private func accentSwatch(_ option: AppAccent) -> some View {
+        let selected = preferences.settings.accent == option && preferences.settings.customAccentHex == nil
+        return Button {
             var settings = preferences.settings
-            settings.accent = value
+            settings.accent = option
             settings.customAccentHex = nil
             preferences.settings = settings
             hexDraft = ""
-        })
+        } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Circle().fill(option.color).frame(width: 19, height: 19)
+                    Spacer(minLength: 0)
+                    if selected { Image(systemName: "checkmark").font(.caption2.weight(.bold)).foregroundStyle(preferences.accent) }
+                }
+                Text(option.title).font(.caption.weight(selected ? .semibold : .regular))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(9)
+            .frame(maxWidth: .infinity, minHeight: 51, alignment: .leading)
+            .volnaPanel(radius: 11, emphasis: selected)
+            .overlay {
+                if selected { RoundedRectangle(cornerRadius: 11).strokeBorder(preferences.accent.opacity(0.55), lineWidth: 1).allowsHitTesting(false) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.title)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
+    private func studioMenu<Options: View>(_ title: String, value: String, icon: String, @ViewBuilder options: () -> Options) -> some View {
+        Menu(content: options) {
+            HStack(spacing: 9) {
+                Image(systemName: icon).foregroundStyle(VolnaType.metadata).accessibilityHidden(true)
+                Text(title).font(.subheadline.weight(.semibold))
+                Spacer(minLength: 7)
+                Text(value).font(.footnote).foregroundStyle(VolnaType.metadata)
+                    .multilineTextAlignment(.trailing)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.semibold)).foregroundStyle(VolnaType.metadata).accessibilityHidden(true)
+            }
+            .padding(.horizontal, 11)
+            .frame(minHeight: 44)
+            .volnaPanel(radius: 11)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
+    }
+
+    private func optionLabel(_ value: String, selected: Bool) -> some View {
+        Label(value, systemImage: selected ? "checkmark" : "circle")
     }
 
     private func applyHex() {
@@ -149,35 +447,112 @@ private struct AppearanceSettingsScreen: View {
     }
 }
 
+private struct StudioSection<Content: View>: View {
+    let index: String
+    let title: String
+    let content: Content
+    init(index: String, title: String, @ViewBuilder content: () -> Content) {
+        self.index = index; self.title = title; self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VolnaType.label(index)
+                Text(title).font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+            }
+            VStack(alignment: .leading, spacing: 11) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(13)
+                .volnaPanel(radius: 18)
+        }
+    }
+}
+
 private struct StyleLivePreview: View {
     @EnvironmentObject private var preferences: AppPreferences
     let accent: Color
+    let colorName: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
-            HStack(spacing: 9) {
-                Image(systemName: "paintpalette").foregroundStyle(accent)
-                Text("Студия стиля").font(.title3.bold())
-                Spacer()
+            HStack(spacing: 8) {
+                Circle().fill(accent).frame(width: 6, height: 6)
+                VolnaType.label("ПРЕДПРОСМОТР")
+                Spacer(minLength: 4)
+                Text(preferences.settings.skin.title).font(.caption).foregroundStyle(VolnaType.metadata)
+                    .multilineTextAlignment(.trailing)
             }
-            Text("Так будет выглядеть плеер").font(.caption).foregroundStyle(.secondary)
-            HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 9) {
+                StudioSignal(color: accent, mode: .bars).frame(height: 62)
+                Rectangle().fill(VolnaType.hairline).frame(height: 1)
+                HStack {
+                    VolnaType.label("00:42")
+                    Spacer()
+                    VolnaType.label("03:18")
+                }
+            }
+            .padding(13)
+            .background(preferences.background, in: RoundedRectangle(cornerRadius: 14))
+            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(VolnaType.hairline, lineWidth: 0.75) }
+            HStack(spacing: 10) {
                 RoundedRectangle(cornerRadius: CGFloat(preferences.settings.coverRadius))
-                    .fill(LinearGradient(colors: [accent.opacity(0.65), Color.black], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay { Image(systemName: "waveform").font(.title3).foregroundStyle(.white) }
-                    .frame(width: 56, height: 56).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Ночная волна").font(.subheadline.bold()).lineLimit(1)
-                    Text("VOLNA").font(.caption).foregroundStyle(.secondary)
-                    Capsule().fill(accent.opacity(0.20))
-                        .overlay(alignment: .leading) { Capsule().fill(accent).frame(width: 44) }.frame(maxWidth: 105).frame(height: 3)
+                    .fill(VolnaType.raisedFill)
+                    .overlay { StudioSignal(color: accent, mode: .line).padding(5) }
+                    .frame(width: 46, height: 46)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Ночная волна").font(.subheadline.weight(.semibold)).lineLimit(2)
+                    Text("VOLNA · демо").font(.caption).foregroundStyle(VolnaType.metadata)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "play.fill").foregroundStyle(accent).font(.title3)
-            }.padding(9).background(.white.opacity(preferences.settings.surfaceOpacity), in: RoundedRectangle(cornerRadius: 16))
-        }.padding(16).fontDesign(preferences.settings.font.design)
-            .background(preferences.background, in: RoundedRectangle(cornerRadius: 23))
-            .overlay { RoundedRectangle(cornerRadius: 23).strokeBorder(accent.opacity(0.35), lineWidth: 1) }
-            .accessibilityElement(children: .combine)
+                Image(systemName: "play.fill").font(.callout.weight(.semibold)).foregroundStyle(accent)
+                    .frame(width: 38, height: 38)
+                    .background(accent.opacity(0.13), in: Circle())
+            }
+            .padding(8)
+            .volnaDeck(radius: 16)
+        }
+        .padding(13)
+        .volnaPanel(emphasis: true)
+        .fontDesign(preferences.settings.font.design)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Предпросмотр плеера: Ночная волна, фон \(preferences.settings.skin.title), шрифт \(preferences.settings.font.title)")
+        .accessibilityValue(colorName)
+        .accessibilityIdentifier("style-live-preview")
+    }
+}
+
+private struct StudioSignal: View {
+    enum Mode: Equatable { case bars, line }
+    let color: Color
+    let mode: Mode
+
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 0, size.height > 0 else { return }
+            let mid = size.height / 2
+            let count = mode == .bars ? 43 : 48
+            let step = size.width / CGFloat(count)
+            var silhouette = Path()
+            for index in 0..<count {
+                let t = Double(index) / Double(count - 1)
+                let envelope = 0.25 + 0.75 * sin(.pi * t)
+                let rhythm = sin(t * 34) * 0.56 + cos(t * 73 + 0.4) * 0.22
+                let x = (CGFloat(index) + 0.5) * step
+                if mode == .bars {
+                    let h = max(3, size.height * CGFloat(envelope * (0.32 + abs(rhythm) * 0.62)))
+                    let bar = CGRect(x: x - step * 0.27, y: mid - h / 2, width: max(1, step * 0.54), height: h)
+                    context.fill(Path(roundedRect: bar, cornerRadius: 1.5), with: .color(color.opacity(t < 0.32 ? 0.9 : 0.27)))
+                } else {
+                    let point = CGPoint(x: x, y: mid + size.height * CGFloat(rhythm * envelope * 0.58))
+                    if index == 0 { silhouette.move(to: point) } else { silhouette.addLine(to: point) }
+                }
+            }
+            if mode == .line {
+                context.stroke(silhouette, with: .color(color.opacity(0.85)), style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
+            }
+        }
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 }
 
@@ -265,8 +640,15 @@ private struct StorageSettingsScreen: View {
     var body: some View {
         SettingsPage(title: "Кэш и история") {
             Section("Тексты и обложки") {
-                HStack { Text("Занято"); Spacer(); Text(size).foregroundStyle(.secondary) }
-                Button("Очистить кэш") { model.lyricsStore.clear(); URLCache.shared.removeAllCachedResponses(); updateSize() }
+                HStack { Text("Кэш системы и текстов"); Spacer(); Text(size).foregroundStyle(.secondary) }
+                Text("Обложки хранятся во временной памяти. Этот кэш не входит в размер на диске.")
+                    .font(.footnote).foregroundStyle(VolnaType.metadata)
+                Button("Очистить кэш") {
+                    model.lyricsStore.clear()
+                    ArtworkRepository.shared.clear()
+                    URLCache.shared.removeAllCachedResponses()
+                    updateSize()
+                }
             }
             Section("Поиск") {
                 Text("Запросов в истории: \(model.searchHistory.count)").foregroundStyle(.secondary)
@@ -292,17 +674,13 @@ private struct PresetsScreen: View {
     var body: some View {
         SettingsPage(title: "Мои стили") {
             Section("Готовые стили") {
-                Button("Чистый OLED") { preferences.reset() }
-                Button("Ночная аврора") {
-                    var value = AppearanceSettings(); value.skin = .midnight; value.accent = .blue; value.playerBackground = .aurora; preferences.settings = value
-                }
-                Button("Лаванда") {
-                    var value = AppearanceSettings(); value.skin = .graphite; value.accent = .violet; value.font = .rounded; value.centerLyrics = true; preferences.settings = value
-                }
+                presetButton("Чистый OLED", value: AppearanceSettings()) { preferences.reset() }
+                presetButton("Ночная аврора", value: auroraPreset) { preferences.settings = auroraPreset }
+                presetButton("Лаванда", value: violetPreset) { preferences.settings = violetPreset }
             }
             Section("Моя коллекция") {
                 ForEach(preferences.presets) { preset in
-                    Button(preset.name) { preferences.settings = preset.settings.normalized() }
+                    presetButton(preset.name, value: preset.settings) { preferences.settings = preset.settings.normalized() }
                         .contextMenu {
                             Button("Переименовать") { editing = preset; name = preset.name; naming = true }
                             Button("Удалить", role: .destructive) { preferences.removePreset(preset.id) }
@@ -338,6 +716,49 @@ private struct PresetsScreen: View {
             } catch { message = "Нужен JSON-файл стиля VOLNA." }
         }
     }
+
+    private var auroraPreset: AppearanceSettings {
+        var value = AppearanceSettings()
+        value.skin = .midnight; value.accent = .blue; value.playerBackground = .aurora
+        return value
+    }
+
+    private var violetPreset: AppearanceSettings {
+        var value = AppearanceSettings()
+        value.skin = .graphite; value.accent = .violet; value.font = .rounded; value.centerLyrics = true
+        return value
+    }
+
+    private func presetButton(_ title: String, value: AppearanceSettings, apply: @escaping () -> Void) -> some View {
+        let active = preferences.settings == value.normalized()
+        return Button(action: apply) {
+            HStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 9).fill(value.skin.color)
+                    .overlay { Circle().fill(presetAccent(value)).frame(width: 14, height: 14) }
+                    .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(VolnaType.hairline, lineWidth: 0.75) }
+                    .frame(width: 37, height: 37).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    Text("\(value.skin.title) · \(value.font.title)").font(.caption).foregroundStyle(VolnaType.metadata)
+                }
+                Spacer(minLength: 4)
+                if active {
+                    Image(systemName: "checkmark").font(.footnote.weight(.semibold))
+                        .foregroundStyle(preferences.accent).accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(active ? [.isSelected] : [])
+    }
+
+    private func presetAccent(_ value: AppearanceSettings) -> Color {
+        guard let hex = value.customAccentHex, let rgb = AccentRGB(hex: hex) else { return value.accent.color }
+        let visible = rgb.legible(on: value.skin.rgb)
+        return Color(red: visible.red, green: visible.green, blue: visible.blue)
+    }
 }
 
 private struct SettingsSlider: View {
@@ -348,9 +769,20 @@ private struct SettingsSlider: View {
     let suffix: String
     var body: some View {
         VStack(spacing: 10) {
-            HStack { Text(title); Spacer(); Text("\(Int(value * multiplier))\(suffix)").foregroundStyle(.secondary).monospacedDigit() }
-            Slider(value: $value, in: range).accessibilityLabel(title)
+            ViewThatFits(in: .horizontal) {
+                HStack { Text(title).fixedSize(); Spacer(minLength: 8); valueText }
+                VStack(alignment: .leading, spacing: 3) { Text(title); valueText }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Slider(value: $value, in: range)
+                .accessibilityLabel(title)
+                .accessibilityValue(formattedValue)
         }.padding(.vertical, 4)
+    }
+
+    private var formattedValue: String { "\(Int(value * multiplier))\(suffix)" }
+    private var valueText: some View {
+        Text(formattedValue).foregroundStyle(VolnaType.metadata).monospacedDigit().fixedSize()
     }
 }
 

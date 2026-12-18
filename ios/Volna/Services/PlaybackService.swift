@@ -6,7 +6,7 @@ import UIKit
 enum PlaybackState: Equatable { case idle, preparing, buffering, playing, paused, ended, failed }
 
 private enum PlaybackPreparation: Equatable {
-    case selection, resume, manualRetry, automaticRetry
+    case selection, resume, manualRetry, automaticRetry, compatibleFormat
 }
 
 @MainActor final class PlaybackService: ObservableObject {
@@ -26,10 +26,14 @@ private enum PlaybackPreparation: Equatable {
     @Published private(set) var hasSavedManualQueue = false
     @Published private(set) var canUseLocalFeatures = false
     @Published var errorMessage: String?
+    @Published private(set) var playbackDiagnostic: String?
+    @Published private(set) var offersImmediateRetry = true
     private let player = AVPlayer()
     private let api: YandexAPI
     private let preferences: AppPreferences
     private let streamProvider: ((Track) async throws -> StreamDescriptor)?
+    private let compatibleProvider: ((Track, PlaybackStreamIdentity) async throws -> StreamDescriptor)?
+    private let inspectReadyStream: ((PlaybackStreamIdentity?) -> Error?)?
     private let localStore: LocalPlaybackStore
     private var localScope: String?
     private var checkpointTime: TimeInterval = 0
@@ -50,6 +54,9 @@ private enum PlaybackPreparation: Equatable {
     private var requestID = UUID()
     private var wantsToPlay = false
     private var retryBudget = PlaybackRetryBudget()
+    private var activeStreamIdentity: PlaybackStreamIdentity?
+    private var rejectedStreamIdentity: PlaybackStreamIdentity?
+    private var rejectedStreamCode: String?
     private var radioSession: String?
     private var radioSeeds = ["user:onyourwave"]
     private var radioBatches: [String: String] = [:]
@@ -67,15 +74,20 @@ private enum PlaybackPreparation: Equatable {
     var loadingPlaybackLabel: String? {
         guard busy else { return nil }
         if advanceAfterRefill { return "Загружаем продолжение Волны…" }
+        if retryBudget.recovery == .alternativeFormat { return "Пробуем другой формат…" }
         if retryBudget.hasRetried { return "Обновляем поток…" }
         return state == .preparing ? "Подключаем поток…" : "Загружаем аудио…"
     }
 
     init(api: YandexAPI, preferences: AppPreferences? = nil, streamProvider: ((Track) async throws -> StreamDescriptor)? = nil,
+         compatibleProvider: ((Track, PlaybackStreamIdentity) async throws -> StreamDescriptor)? = nil,
+         inspectReadyStream: ((PlaybackStreamIdentity?) -> Error?)? = nil,
          localStore: LocalPlaybackStore = LocalPlaybackStore()) {
         self.api = api
         self.preferences = preferences ?? AppPreferences()
         self.streamProvider = streamProvider
+        self.compatibleProvider = compatibleProvider
+        self.inspectReadyStream = inspectReadyStream
         self.localStore = localStore
         player.automaticallyWaitsToMinimizeStalling = true
         tick = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600), queue: .main) { [weak self] time in
@@ -309,7 +321,8 @@ private enum PlaybackPreparation: Equatable {
         clearRadio()
         cancelAttempt(); artworkTask?.cancel()
         track = nil; position = 0; duration = 0; state = .idle; preview = false
-        queue.replace([]); errorMessage = nil; resumeAfterInterruption = false
+        queue.replace([]); errorMessage = nil; playbackDiagnostic = nil; offersImmediateRetry = true; resumeAfterInterruption = false
+        activeStreamIdentity = nil; rejectedStreamIdentity = nil; rejectedStreamCode = nil
         wantsToPlay = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         updateCommandAvailability()
@@ -331,9 +344,13 @@ private enum PlaybackPreparation: Equatable {
         let expected = requestID
         let session = api.sessionIdentity
         if reason == .selection { reportedStart = false; listenedSeconds = 0 }
-        if reason != .automaticRetry { retryBudget = PlaybackRetryBudget() }
+        if reason != .automaticRetry && reason != .compatibleFormat {
+            retryBudget = PlaybackRetryBudget(); rejectedStreamIdentity = nil; rejectedStreamCode = nil
+        }
+        activeStreamIdentity = nil
         track = song; position = resumeAt; duration = song.duration; preview = false
-        wantsToPlay = autoplay; state = autoplay ? .preparing : .paused; errorMessage = nil
+        wantsToPlay = autoplay; state = autoplay ? .preparing : .paused
+        errorMessage = nil; playbackDiagnostic = nil; offersImmediateRetry = true
         lastTick = ProcessInfo.processInfo.systemUptime
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         updateNowPlaying(); updateCommandAvailability()
@@ -347,7 +364,8 @@ private enum PlaybackPreparation: Equatable {
                 Task { @MainActor in
                     guard let self, expected == self.requestID else { return }
                     // The system is ending our background time; do not start a new task here.
-                    self.fail("Подготовка аудио прервалась в фоне. Открой VOLNA и повтори запуск.")
+                    self.fail("Подготовка аудио прервалась в фоне. Открой VOLNA и повтори запуск.",
+                              diagnostic: self.diagnostic(issue: .cancelled, phase: "background-expired"))
                 }
             }
             defer {
@@ -359,7 +377,12 @@ private enum PlaybackPreparation: Equatable {
                 try Task.checkCancellation()
                 guard expected == requestID, session == api.sessionIdentity, wantsToPlay else { return }
                 let stream: StreamDescriptor
-                if let streamProvider { stream = try await streamProvider(song) }
+                if reason == .compatibleFormat {
+                    guard let failed = rejectedStreamIdentity else { throw MusicError.noCompatibleStream }
+                    if let compatibleProvider { stream = try await compatibleProvider(song, failed) }
+                    else { stream = try await api.compatibleStream(for: song, excluding: failed) }
+                }
+                else if let streamProvider { stream = try await streamProvider(song) }
                 else if song.id.value.hasPrefix("demo-") {
                     guard let url = Bundle.main.url(forResource: "volna-demo", withExtension: "wav") else { throw MusicError.unavailable }
                     stream = StreamDescriptor(url: url, preview: false, bitrate: 0)
@@ -370,6 +393,10 @@ private enum PlaybackPreparation: Equatable {
                 }
                 try Task.checkCancellation()
                 guard expected == requestID, session == api.sessionIdentity, wantsToPlay else { return }
+                if reason == .compatibleFormat, let failed = rejectedStreamIdentity {
+                    guard !stream.temporary, stream.identity?.isAlternative(to: failed) == true else { throw MusicError.noCompatibleStream }
+                }
+                activeStreamIdentity = stream.identity
                 preview = stream.preview
                 temporaryAudio = stream.temporary ? stream.url : nil
                 let item = AVPlayerItem(url: stream.url)
@@ -388,7 +415,7 @@ private enum PlaybackPreparation: Equatable {
                     let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
                     Task { @MainActor in
                         guard let self, expected == self.requestID, self.player.currentItem === item else { return }
-                        self.handleIssue(self.classify(error ?? item.error, item: item), request: expected)
+                        self.handleItemIssue(error ?? item.error, item: item, request: expected)
                     }
                 })
                 player.replaceCurrentItem(with: item)
@@ -397,7 +424,7 @@ private enum PlaybackPreparation: Equatable {
                 observeCurrentItem(item, request: expected, resumeAt: resumeAt)
             } catch is CancellationError {} catch {
                 guard !Task.isCancelled, expected == requestID, session == api.sessionIdentity else { return }
-                handleIssue(classify(error), request: expected)
+                handleIssue(classify(error), request: expected, phase: reason == .compatibleFormat ? "compatible-resolver" : "resolver", code: diagnosticCode(error))
             }
         }
     }
@@ -406,9 +433,12 @@ private enum PlaybackPreparation: Equatable {
         guard request == requestID, player.currentItem === item, wantsToPlay else { return }
         switch item.status {
         case .failed:
-            handleIssue(classify(item.error, item: item), request: request)
+            handleItemIssue(item.error, item: item, request: request)
         case .readyToPlay:
             guard !clockReady, itemReadiness == nil else { return }
+            if let error = inspectReadyStream?(activeStreamIdentity) {
+                handleItemIssue(error, item: item, request: request); return
+            }
             itemReadiness = Task { [weak self] in
                 guard let self else { return }
                 defer { if request == requestID { itemReadiness = nil } }
@@ -426,7 +456,7 @@ private enum PlaybackPreparation: Equatable {
                     if target > 0 {
                         let moved = await player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
                         guard !Task.isCancelled, request == requestID, player.currentItem === item, wantsToPlay else { return }
-                        guard moved else { handleIssue(.transient, request: request); return }
+                        guard moved else { handleIssue(.transient, request: request, phase: "seek"); return }
                     }
                 }
                 let readyDuration = item.duration.seconds
@@ -448,7 +478,7 @@ private enum PlaybackPreparation: Equatable {
             armStartupWatchdog(request: request, seconds: 16)
             // Unlike playImmediately, normal Play lets the player wait for sufficient data.
             player.play()
-        } catch { handleIssue(.device, request: request) }
+        } catch { handleIssue(.device, request: request, phase: "audio-session", code: "OS:\((error as NSError).code)") }
     }
 
     private func armStartupWatchdog(request: UUID, seconds: UInt64) {
@@ -459,7 +489,7 @@ private enum PlaybackPreparation: Equatable {
             if self.player.timeControlStatus == .playing { return }
             let item = self.player.currentItem
             let logged = self.providerHTTPStatus(item).map(PlaybackStartupIssue.http)
-            self.handleIssue(logged ?? .transient, request: request)
+            self.handleIssue(logged ?? .transient, request: request, phase: item == nil ? "resolver-timeout" : "buffer-timeout", code: self.providerHTTPStatus(item).map { "HTTP:\($0)" })
         }
     }
 
@@ -591,20 +621,21 @@ private enum PlaybackPreparation: Equatable {
         switch PlaybackCompletionPolicy.result(expected: song.duration, actual: actualDuration, preview: preview) {
         case .complete: next(automatic: true)
         case .preview:
-            fail("Доступен только фрагмент. Трек оставлен в плеере — можно повторить или переключить вручную.")
+            fail("Доступен только фрагмент. VOLNA оставила трек в плеере.", diagnostic: diagnostic(issue: .unavailable, phase: "preview-ended"))
         case .truncated:
-            handleIssue(.transient, request: requestID)
+            handleIssue(.transient, request: requestID, phase: "truncated-item")
         }
     }
 
     private func providerHTTPStatus(_ item: AVPlayerItem?) -> Int? {
-        guard let status = item?.errorLog()?.events.last?.errorStatusCode, (400...599).contains(status) else { return nil }
-        return status
+        let statuses = item?.errorLog()?.events.suffix(8).map(\.errorStatusCode).filter { (400...599).contains($0) } ?? []
+        return statuses.last(where: { [401, 403, 429, 451].contains($0) }) ?? statuses.last
     }
 
     private func classify(_ error: Error?, item: AVPlayerItem? = nil, depth: Int = 0) -> PlaybackStartupIssue {
-        if let status = providerHTTPStatus(item) { return .http(status) }
-        guard let error else { return item == nil ? .unavailable : .transient }
+        let logged = providerHTTPStatus(item).map(PlaybackStartupIssue.http)
+        if let logged, [.unauthorized, .forbidden, .rateLimited].contains(logged) { return logged }
+        guard let error else { return logged ?? (item == nil ? .unavailable : .transient) }
         if error is CancellationError { return .cancelled }
         if let music = error as? MusicError {
             switch music {
@@ -613,24 +644,36 @@ private enum PlaybackPreparation: Equatable {
             case .rateLimited: return .rateLimited
             case .http(let status): return .http(status)
             case .unavailable, .noLyrics: return .unavailable
-            case .invalidResponse: return .unsupported
+            case .invalidResponse: return .invalidDescriptor
+            case .noCompatibleStream: return .noCompatibleFormat
             }
         }
+        if error is DecodingError, item == nil { return .invalidDescriptor }
         let detail = error as NSError
         if let network = error as? URLError { return .network(network.code) }
+        let nested: PlaybackStartupIssue?
+        if depth < 3, let underlying = detail.userInfo[NSUnderlyingErrorKey] as? Error {
+            nested = classify(underlying, depth: depth + 1)
+        } else { nested = nil }
         if detail.domain == AVFoundationErrorDomain {
             switch detail.code {
-            case AVError.Code.contentIsNotAuthorized.rawValue: return .forbidden
+            case AVError.Code.contentIsNotAuthorized.rawValue, AVError.Code.contentIsProtected.rawValue,
+                 AVError.Code.applicationIsNotAuthorized.rawValue: return .forbidden
+            default: break
+            }
+        }
+        if let nested, [.forbidden, .unauthorized, .rateLimited, .offline, .cancelled, .transient].contains(nested) { return nested }
+        if let logged { return logged }
+        if detail.domain == AVFoundationErrorDomain {
+            switch detail.code {
             case AVError.Code.decoderNotFound.rawValue, AVError.Code.fileFormatNotRecognized.rawValue,
-                 AVError.Code.formatUnsupported.rawValue: return .unsupported
+                 AVError.Code.formatUnsupported.rawValue, AVError.Code.fileFailedToParse.rawValue,
+                 AVError.Code.failedToParse.rawValue, AVError.Code.decodeFailed.rawValue: return .unsupported
             case AVError.Code.mediaServicesWereReset.rawValue: return .device
             default: break
             }
         }
-        if depth < 3, let underlying = detail.userInfo[NSUnderlyingErrorKey] as? Error {
-            let result = classify(underlying, depth: depth + 1)
-            if result != .unavailable { return result }
-        }
+        if let nested, nested != .unavailable { return nested }
         if detail.domain == AVFoundationErrorDomain, item != nil {
             switch detail.code {
             case AVError.Code.failedToLoadMediaData.rawValue, AVError.Code.failedToLoadSampleData.rawValue,
@@ -641,26 +684,66 @@ private enum PlaybackPreparation: Equatable {
         return .unavailable
     }
 
-    private func handleIssue(_ issue: PlaybackStartupIssue, request: UUID) {
+    private func diagnosticCode(_ error: Error?, item: AVPlayerItem? = nil) -> String? {
+        if let status = providerHTTPStatus(item) { return "HTTP:\(status)" }
+        if let music = error as? MusicError, case .http(let status) = music { return "HTTP:\(status)" }
+        guard let error else { return nil }
+        let code = error as NSError
+        if code.domain == AVFoundationErrorDomain { return "AV:\(code.code)" }
+        if code.domain == NSURLErrorDomain { return "URL:\(code.code)" }
+        if code.domain == NSOSStatusErrorDomain { return "OS:\(code.code)" }
+        return nil
+    }
+
+    private func diagnostic(issue: PlaybackStartupIssue, phase: String, code: String? = nil) -> String {
+        var fields = ["VOLNA playback", "stage=\(phase)", "reason=\(issue)"]
+        if let code { fields.append("code=\(code)") }
+        if let source = activeStreamIdentity { fields.append("format=\(source.format.rawValue)"); fields.append("transport=\(source.transport.rawValue)") }
+        if let rejectedStreamIdentity { fields.append("initial-format=\(rejectedStreamIdentity.format.rawValue)") }
+        if let rejectedStreamCode { fields.append("initial-code=\(rejectedStreamCode)") }
+        if let recovery = retryBudget.recovery { fields.append("recovery=\(recovery)") }
+        return fields.joined(separator: " | ")
+    }
+
+    private func handleItemIssue(_ error: Error?, item: AVPlayerItem, request: UUID) {
+        let issue = classify(error, item: item)
+        handleIssue(issue, request: request, phase: "audio-item", code: diagnosticCode(error, item: item), allowFormatChange: true)
+    }
+
+    private func handleIssue(_ issue: PlaybackStartupIssue, request: UUID, phase: String, code: String? = nil, allowFormatChange: Bool = false) {
         guard request == requestID, wantsToPlay else { return }
-        if retryBudget.take(issue, activeIntent: wantsToPlay) {
-            prepareCurrent(resumeAt: presentationPosition(), reason: .automaticRetry)
+        let alternate = allowFormatChange && (streamProvider == nil || compatibleProvider != nil) ? activeStreamIdentity : nil
+        if let recovery = retryBudget.take(issue, activeIntent: wantsToPlay, alternateAvailable: alternate != nil) {
+            switch recovery {
+            case .refresh: prepareCurrent(resumeAt: presentationPosition(), reason: .automaticRetry)
+            case .alternativeFormat:
+                rejectedStreamIdentity = alternate
+                rejectedStreamCode = code
+                prepareCurrent(resumeAt: presentationPosition(), reason: .compatibleFormat)
+            }
             return
         }
+        let info = diagnostic(issue: issue, phase: phase, code: code)
+        let message: String
+        var retry = true
         switch issue {
-        case .cancelled: pause()
-        case .offline: fail("Нет подключения к интернету. Проверь сеть и повтори запуск.")
-        case .unauthorized: fail("Сессия Яндекса завершилась. Войди снова, чтобы слушать.")
-        case .forbidden: fail("Яндекс не предоставил этому аккаунту доступ к записи.")
-        case .rateLimited: fail("Яндекс временно ограничил запросы. Попробуй немного позже.")
-        case .unsupported: fail("Не удалось прочитать этот аудиопоток. Можно повторить запуск или выбрать другой трек.")
-        case .device: fail("iPhone не смог включить аудио. Проверь устройство вывода и повтори запуск.")
-        case .transient: fail("Не удалось запустить поток даже после переподключения. Трек остался в плеере.")
-        case .unavailable: fail("Не удалось открыть аудио этого трека. Можно повторить или выбрать другой.")
+        case .cancelled: pause(); return
+        case .offline: message = "Нет интернета. Проверь подключение и повтори запуск."
+        case .unauthorized: message = "Сессия Яндекса завершилась. Войди снова, чтобы слушать."; retry = false
+        case .forbidden: message = "Яндекс не предоставил этому аккаунту доступ к записи."; retry = false
+        case .rateLimited: message = "Яндекс временно ограничил запросы. Попробуй немного позже."; retry = false
+        case .invalidDescriptor: message = "Яндекс вернул данные потока, которые VOLNA не смогла прочитать."; retry = false
+        case .unsupported: message = "iPhone не смог прочитать формат этой записи."; retry = false
+        case .noCompatibleFormat: message = "Яндекс не предложил другой совместимый формат этой записи."; retry = false
+        case .device: message = "iPhone не смог включить аудио. Проверь устройство вывода и повтори запуск."
+        case .transient: message = "Не удалось подключить поток после повторной попытки."
+        case .unavailable: message = "Не удалось открыть аудио этого трека."
         }
+        fail(message, diagnostic: info, offersRetry: retry)
     }
-    private func fail(_ message: String) {
+    private func fail(_ message: String, diagnostic: String? = nil, offersRetry: Bool = true) {
         wantsToPlay = false; cancelAttempt(); state = .failed; errorMessage = message
+        playbackDiagnostic = diagnostic; offersImmediateRetry = offersRetry
         updateNowPlaying(); checkpoint(force: true)
     }
     private func clearItemNotifications() { itemNotifications.forEach(NotificationCenter.default.removeObserver); itemNotifications.removeAll() }

@@ -2,10 +2,75 @@ import SwiftUI
 import AVKit
 import UIKit
 
-enum MusicLayout { static let pageInset: CGFloat = 16 }
+enum MusicLayout {
+    static let pageInset: CGFloat = 20
+}
+
+/// Shared graphite surfaces, editorial rhythm and restrained audio labels.
+enum VolnaType {
+    static let hairline = Color.white.opacity(0.11)
+    static let panelFill = Color.white.opacity(0.045)
+    static let raisedFill = Color.white.opacity(0.075)
+    static let metadata = Color.white.opacity(0.66)
+    static let sectionGap: CGFloat = 26
+    static let panelRadius: CGFloat = 22
+
+    static func label(_ value: String) -> some View {
+        Text(value.uppercased())
+            .font(.system(.caption2, design: .monospaced, weight: .semibold))
+            .tracking(1.7)
+            .foregroundStyle(metadata)
+    }
+}
+
+struct VolnaEditorialHeader: View {
+    @EnvironmentObject private var preferences: AppPreferences
+    @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 44
+    let kicker: String
+    let title: String
+    let subtitle: String?
+
+    init(kicker: String, title: String, subtitle: String? = nil) {
+        self.kicker = kicker; self.title = title; self.subtitle = subtitle
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
+                Capsule().fill(preferences.accent).frame(width: 14, height: 2)
+                    .accessibilityHidden(true)
+                VolnaType.label(kicker)
+            }
+            Text(title)
+                .font(.system(size: titleSize, weight: .bold))
+                .tracking(-1.7)
+                .lineSpacing(1)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(VolnaType.metadata)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
 
 extension View {
     func glassSurface(radius: CGFloat = 30) -> some View { modifier(GlassSurface(radius: radius)) }
+    func volnaPanel(radius: CGFloat = 24, emphasis: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return background(emphasis ? VolnaType.raisedFill : VolnaType.panelFill, in: shape)
+            .overlay { shape.strokeBorder(VolnaType.hairline, lineWidth: 0.75).allowsHitTesting(false) }
+    }
+    func volnaDeck(radius: CGFloat = 21) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        return glassSurface(radius: radius)
+            .overlay { shape.strokeBorder(VolnaType.hairline, lineWidth: 0.75).allowsHitTesting(false) }
+            .shadow(color: .black.opacity(0.22), radius: 11, x: 0, y: 4)
+    }
     func pagePadding() -> some View { padding(.horizontal, MusicLayout.pageInset) }
     func fullWidthCarousel() -> some View {
         contentMargins(.horizontal, MusicLayout.pageInset, for: .scrollContent)

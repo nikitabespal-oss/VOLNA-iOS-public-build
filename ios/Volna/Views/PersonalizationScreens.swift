@@ -30,14 +30,10 @@ struct HomeLayoutScreen: View {
     var body: some View {
         List {
             Section {
-                HStack(alignment: .top, spacing: 14) {
-                    Image(systemName: "rectangle.3.group").font(.title2).foregroundStyle(preferences.accent)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Твоя главная").font(.title3.bold())
-                        Text("Перетащи разделы за ручку или скрой ненужные. Шапка и доступ ко входу остаются на месте.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }.padding(.vertical, 7)
+                VolnaEditorialHeader(kicker: "VOLNA / ПОРЯДОК РАЗДЕЛОВ", title: "Твоя главная",
+                                     subtitle: "Перетащи разделы или скрой ненужные. Вход и шапка остаются на месте.")
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 15, leading: 0, bottom: 11, trailing: 0))
             }
             Section {
                 ForEach(draft.order) { section in
@@ -112,11 +108,10 @@ struct WaveRecipesScreen: View {
     var body: some View {
         List {
             Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Свой звук в один тап").font(.title3.bold())
-                    Text("Сохрани разные наборы жанров и фильтров. «Применить» не прерывает музыку, кнопка ▶ сразу запускает новую волну.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }.padding(.vertical, 6)
+                VolnaEditorialHeader(kicker: "VOLNA / МУЗЫКАЛЬНЫЕ ПРОФИЛИ", title: "Мои волны",
+                                     subtitle: "«Применить» сохранит фильтры, не прерывая музыку. Кнопка ▶ сразу запускает новую волну.")
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 15, leading: 0, bottom: 11, trailing: 0))
             }
             Section("Сохранённые волны") {
                 if model.waveRecipes.isEmpty {

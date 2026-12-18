@@ -57,6 +57,15 @@ final class ArtworkBitmap: @unchecked Sendable {
         sources.countLimit = 48
     }
 
+    func clear() {
+        for flight in imageTasks.values { flight.task.cancel() }
+        for flight in sourceTasks.values { flight.task.cancel() }
+        imageTasks.removeAll()
+        sourceTasks.removeAll()
+        images.removeAllObjects()
+        sources.removeAllObjects()
+    }
+
     func cached(_ request: ArtworkRequest) -> ArtworkBitmap? {
         images.object(forKey: request.cacheKey)
     }

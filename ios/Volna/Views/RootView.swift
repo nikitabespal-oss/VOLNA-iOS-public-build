@@ -5,6 +5,7 @@ struct RootView: View {
     @EnvironmentObject private var playback: PlaybackService
     @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Namespace private var transition
     @StateObject private var dock = BottomDockState()
     @State private var tab = 0
@@ -74,26 +75,13 @@ struct RootView: View {
     private var bottomBar: some View {
         VStack(spacing: 0) {
             if !keyboardVisible {
-                VStack(spacing: 10) {
+                VStack(spacing: 7) {
                     if let song = playback.track { miniPlayer(song).transition(motion.dockTransition) }
-                    if navigationVisible {
-                        HStack(spacing: 4) {
-                            tabButton(0, "Главная", "house")
-                            tabButton(2, "Медиатека", "folder")
-                            tabButton(1, "Поиск", "magnifyingglass")
-                            Button { settingsPresented = true } label: {
-                                Image(systemName: "gearshape").font(.system(size: 23))
-                                    .foregroundStyle(.white.opacity(0.65))
-                                    .frame(maxWidth: .infinity).frame(height: preferences.settings.compactNavigation ? 36 : 44)
-                            }.buttonStyle(.plain).accessibilityLabel("Настройки").accessibilityIdentifier("open-settings")
-                        }
-                        .padding(7).glassSurface(radius: 32)
-                        .accessibilityElement(children: .contain).accessibilityIdentifier("bottom-navigation")
-                        .transition(motion.dockTransition)
-                        .animation(motion.selection, value: tab)
-                    }
+                    if navigationVisible { navigationConsole.transition(motion.dockTransition) }
                 }
-                .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 6)
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+                .padding(.bottom, 5)
             }
         }
         // Animate actual dock visibility, not every view in the navigation stack.
@@ -101,52 +89,130 @@ struct RootView: View {
         .animation(motion.dock, value: navigationVisible)
     }
 
-    private func tabButton(_ index: Int, _ title: String, _ symbol: String) -> some View {
-        Button { tab = index } label: {
-            Image(systemName: tab == index && symbol != "magnifyingglass" ? symbol + ".fill" : symbol)
-            .font(.system(size: 23, weight: tab == index ? .semibold : .regular))
-            .foregroundStyle(tab == index ? preferences.accent : .white.opacity(0.5))
-            .frame(maxWidth: .infinity).frame(height: preferences.settings.compactNavigation ? 36 : 44)
-            .background {
-                if tab == index {
-                    if motion.reduce { Capsule().fill(.white.opacity(0.10)) }
-                    else { Capsule().fill(.white.opacity(0.10)).matchedGeometryEffect(id: "selected-tab", in: transition) }
-                }
-            }.contentShape(Capsule())
-        }.buttonStyle(.plain).accessibilityLabel(title).accessibilityAddTraits(tab == index ? [.isSelected] : [])
+    private var navigationConsole: some View {
+        HStack(spacing: 3) {
+            consoleButton("Главная", "house", active: tab == 0) { tab = 0 }
+            consoleDivider
+            consoleButton("Медиатека", "folder", active: tab == 2) { tab = 2 }
+            consoleDivider
+            consoleButton("Поиск", "magnifyingglass", active: tab == 1) { tab = 1 }
+            consoleDivider
+            consoleButton("Настройки", "slider.horizontal.3", active: false) { settingsPresented = true }
+                .accessibilityIdentifier("open-settings")
+        }
+        .padding(.horizontal, 5)
+        .padding(.vertical, 4)
+        .volnaDeck(radius: 19)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("bottom-navigation")
+        .animation(motion.selection, value: tab)
     }
+
+    private var consoleDivider: some View {
+        Rectangle().fill(VolnaType.hairline).frame(width: 0.75, height: 22).accessibilityHidden(true)
+    }
+
+    private func consoleButton(_ title: String, _ symbol: String, active: Bool, action: @escaping () -> Void) -> some View {
+        let showsLabel = !preferences.settings.compactNavigation && !dynamicTypeSize.isAccessibilitySize
+        return Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: active ? .semibold : .regular))
+                if showsLabel {
+                    Text(title).font(.system(.caption2, design: .default, weight: active ? .semibold : .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                }
+            }
+            .foregroundStyle(active ? preferences.accent : VolnaType.metadata)
+            .frame(maxWidth: .infinity, minHeight: showsLabel ? 48 : 44)
+            .padding(.horizontal, 1)
+            .background {
+                if active { RoundedRectangle(cornerRadius: 13).fill(VolnaType.raisedFill) }
+            }
+            .overlay(alignment: .top) {
+                if active {
+                    let marker = Capsule().fill(preferences.accent).frame(width: 21, height: 2)
+                    if motion.reduce { marker }
+                    else { marker.matchedGeometryEffect(id: "console-selection", in: transition) }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(active ? [.isSelected] : [])
+    }
+
     private var navigationVisible: Bool { !dock.detailPresented && (!preferences.settings.hideNavigationOnScroll || dock.showsNavigation) }
     private func miniPlayer(_ song: Track) -> some View {
-        HStack(spacing: 11) {
+        let liked = model.likedIDs.contains(song.id.value)
+        return HStack(spacing: 3) {
             Button { model.playerPresented = true } label: {
-                HStack(spacing: 11) {
-                    artworkSource(song).frame(width: 46, height: 46)
+                HStack(spacing: 10) {
+                    artworkSource(song)
+                        .frame(width: 44, height: 44)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: preferences.settings.miniShape.radius)
+                                .strokeBorder(VolnaType.hairline, lineWidth: 0.75)
+                        }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(song.title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-                        Text(playback.preview ? "Фрагмент · \(song.artistName)" : song.artistName).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                        Text(song.title).font(.subheadline.weight(.semibold))
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                        Text(playback.loadingPlaybackLabel ?? (playback.preview ? "Фрагмент · \(song.artistName)" : song.artistName))
+                            .font(.caption)
+                            .foregroundStyle(VolnaType.metadata)
+                            .lineLimit(1)
                     }
                     .contentTransition(motion.textTransition)
                     .animation(motion.text, value: song.id)
                     Spacer(minLength: 0)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("Открыть плеер: \(song.title)").accessibilityIdentifier("mini-player-open")
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Открыть плеер: \(song.title)")
+            .accessibilityIdentifier("mini-player-open")
+
             Button { Task { await model.toggleLike(song) } } label: {
-                Image(systemName: model.likedIDs.contains(song.id.value) ? "heart.fill" : "plus").font(.system(size: 20)).frame(width: 40, height: 44)
-            }.buttonStyle(.plain).accessibilityLabel("Мне нравится")
+                Image(systemName: liked ? "heart.fill" : "heart")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(liked ? preferences.accent : VolnaType.metadata)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(liked ? "Убрать из любимых" : "Мне нравится")
+
             Button(action: playback.toggle) {
-                Group { if playback.busy { ProgressView() } else { Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 21)) } }
-                    .frame(width: 42, height: 44)
-            }.buttonStyle(.plain)
-                .accessibilityLabel(playback.isPlaybackRequested ? "Пауза" : "Воспроизвести")
-                .accessibilityValue(playback.loadingPlaybackLabel ?? "")
-                .accessibilityIdentifier("mini-player-play")
-        }.padding(10)
+                Group {
+                    if playback.busy {
+                        ProgressView().tint(preferences.accent).scaleEffect(0.82)
+                    } else {
+                        Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 17, weight: .semibold))
+                    }
+                }
+                .foregroundStyle(preferences.accent)
+                .frame(width: 44, height: 44)
+                .background(preferences.accent.opacity(0.12), in: Circle())
+                .overlay { Circle().strokeBorder(preferences.accent.opacity(0.26), lineWidth: 0.75) }
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(playback.isPlaybackRequested ? "Пауза" : "Воспроизвести")
+            .accessibilityValue(playback.loadingPlaybackLabel ?? "")
+            .accessibilityIdentifier("mini-player-play")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
             .background {
                 if preferences.settings.miniProgress {
                     MiniPlayerProgress()
                 }
             }
-            .glassSurface(radius: 34)
+            .volnaDeck(radius: 19)
             .highPriorityGesture(DragGesture(minimumDistance: 18).onEnded { value in
                 switch TrackSwipe.intent(horizontal: Double(value.translation.width), vertical: Double(value.translation.height)) {
                 case .next: playback.swipe(.next)
@@ -168,12 +234,15 @@ private struct MiniPlayerProgress: View {
     private var progress: Double { min(1, max(0, clock.position / max(1, playback.duration))) }
     var body: some View {
         GeometryReader { geometry in
-            Rectangle()
-                .fill(LinearGradient(colors: [preferences.accent.opacity(0.24), preferences.accent.opacity(0.08)], startPoint: .leading, endPoint: .trailing))
-                .frame(width: geometry.size.width * progress, height: geometry.size.height)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            ZStack(alignment: .bottomLeading) {
+                Rectangle().fill(preferences.accent.opacity(0.055))
+                    .frame(width: geometry.size.width * progress)
+                Rectangle().fill(preferences.accent.opacity(0.72))
+                    .frame(width: geometry.size.width * progress, height: 2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 19, style: .continuous))
         .animation(reduceMotion || preferences.settings.reduceAnimations ? nil : .linear(duration: 0.12), value: progress)
         .allowsHitTesting(false).accessibilityHidden(true)
     }

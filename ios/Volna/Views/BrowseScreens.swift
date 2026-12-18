@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct HomeScreen: View {
     @EnvironmentObject private var preferences: AppPreferences
@@ -15,20 +16,19 @@ struct HomeScreen: View {
 
     var body: some View {
         TrackingScrollView {
-            VStack(alignment: .leading, spacing: 30) {
-                header
+            VStack(alignment: .leading, spacing: 29) {
+                masthead
                 if model.account == nil, !model.isDemo, !preferences.homeLayout.visible.contains(.wave) { loginCard }
-                ForEach(preferences.homeLayout.visible) { section in
-                    sectionContent(section)
-                }
+                ForEach(preferences.homeLayout.visible) { section in sectionContent(section) }
                 if !hasHomeContent {
-                    StatusCard(title: "Главная пока пустая", icon: "rectangle.3.group", detail: "Когда появятся данные, они отобразятся здесь. Разделы можно вернуть в конструкторе.")
+                    BrowseStageNote(title: "Главная пока пустая", detail: "Когда появятся данные, они отобразятся здесь. Разделы можно вернуть в конструкторе.",
+                                    icon: "rectangle.3.group", actionTitle: "Открыть конструктор", action: { homeLayoutPresented = true })
                 }
                 if model.isDemo {
                     Text("Демонстрационные композиции и короткий синтезированный звук. Для своей музыки войди в Яндекс.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(BrowseInk.muted)
                 }
-            }.pagePadding().padding(.bottom, 25)
+            }.pagePadding().padding(.top, 13).padding(.bottom, 28)
         }.refreshable {
             async let library: Void = model.loadLibrary()
             async let home: Void = loadVisibleRecommendations()
@@ -70,154 +70,175 @@ struct HomeScreen: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            VolnaMark().frame(width: 32, height: 34)
-            Spacer()
-            if model.isDemo { Text("ДЕМО").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
+    private var masthead: some View {
+        HStack(spacing: 10) {
+            VolnaMark().frame(width: 26, height: 28).accessibilityHidden(true)
+            Text("VOLNA").font(.title2.weight(.black)).tracking(2.5)
+            if model.isDemo { BrowseKicker(title: "Демо").padding(.leading, 7) }
+            Spacer(minLength: 0)
             Button { homeLayoutPresented = true } label: {
-                Label("Конструктор", systemImage: "square.grid.2x2")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 12).frame(minHeight: 44).glassSurface(radius: 21)
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(size: 17, weight: .medium)).frame(width: 44, height: 44)
+                    .overlay { Circle().strokeBorder(BrowseInk.stroke, lineWidth: 0.75) }
+                    .contentShape(Circle())
             }.buttonStyle(.plain)
                 .accessibilityLabel("Конструктор главной").accessibilityIdentifier("open-home-layout")
-        }.padding(.top, 14)
+        }
     }
 
     @ViewBuilder private func sectionContent(_ section: HomeSection) -> some View {
         switch section {
         case .wave:
-            waveHero
+            waveSection
             if model.account == nil, !model.isDemo { loginCard }
-        case .recipes:
-            recipes
+        case .recipes: recipes
         case .recent:
             if !model.recent.isEmpty { recent }
         case .recommendations:
-            recommendations
+            if !model.recommendations.isEmpty || model.recommendationsLoading || model.recommendationsError != nil { recommendations }
         case .likes:
-            likes
+            if !model.likedTracks.isEmpty || model.libraryLoading || model.libraryError != nil { likes }
+        }
+    }
+
+    private var waveSection: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            BrowseWaveHero(playing: waveControlActive && playback.isPlaying,
+                           preparing: (playback.waveLoading && playback.track == nil) || (waveControlActive && playback.busy),
+                           active: waveControlActive,
+                           failed: waveControlActive && playback.state == .failed,
+                           resetDisabled: playback.waveLoading, burst: waveBurst,
+                           onPlay: { model.activateWave() }, onConfigure: { waveSettingsPresented = true }, onRemix: remixWave)
+            if shakeEnabled { Text("Встряхни iPhone, чтобы обновить волну").font(.caption).foregroundStyle(BrowseInk.muted) }
+            if let error = playback.errorMessage, playback.isWave || playback.track == nil {
+                Label(error, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(BrowseInk.muted)
+                    .accessibilityIdentifier("wave-playback-notice")
+            }
         }
     }
 
     private var loginCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Твоя музыка. Твой ритм.").font(.title3.bold())
-            Text("Войди в Яндекс, чтобы увидеть любимое. Поиск можно открыть и без входа.").font(.subheadline).foregroundStyle(.secondary)
-            Button("Войти через Яндекс") { model.loginPresented = true }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
-            Button("Посмотреть интерфейс") { model.enterDemo() }.font(.subheadline).foregroundStyle(.secondary)
-        }.padding(22).glassSurface(radius: 25)
+        VStack(alignment: .leading, spacing: 9) {
+            BrowseSectionHeading(title: "Твоя музыка здесь")
+            Text("Войди через Яндекс, чтобы слушать свою волну и открыть любимые треки. Поиск доступен без входа.")
+                .font(.subheadline).foregroundStyle(BrowseInk.muted)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 16) { signIn; demoButton }
+                VStack(alignment: .leading, spacing: 0) { signIn; demoButton }
+            }
+        }.padding(.top, 4)
+    }
+
+    private var signIn: some View {
+        Button("Войти через Яндекс") { model.loginPresented = true }
+            .buttonStyle(.borderedProminent).tint(BrowseInk.paper).foregroundStyle(.black).controlSize(.large)
+    }
+
+    private var demoButton: some View {
+        Button("Посмотреть интерфейс") { model.enterDemo() }.buttonStyle(.plain)
+            .font(.subheadline.weight(.medium)).frame(minHeight: 44)
     }
 
     private var recipes: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Мои волны").font(.title2.bold())
-                Spacer()
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .center, spacing: 12) {
+                BrowseSectionHeading(title: "Мои волны")
                 Button { waveRecipesPresented = true } label: {
-                    Label(model.waveRecipes.isEmpty ? "Настроить" : "Все", systemImage: "chevron.right")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(preferences.accent)
+                    Label(model.waveRecipes.isEmpty ? "Настроить" : "Все", systemImage: "arrow.up.right")
+                        .font(.subheadline.weight(.semibold))
                         .frame(minHeight: 44)
                 }.buttonStyle(.plain)
                     .accessibilityLabel("Открыть Мои волны").accessibilityIdentifier("open-wave-recipes")
             }
             if model.waveRecipes.isEmpty {
                 Button { waveRecipesPresented = true } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: "square.stack").font(.title3).foregroundStyle(preferences.accent)
+                    HStack(alignment: .center, spacing: 13) {
+                        Image(systemName: "square.stack").font(.title3.weight(.light)).frame(width: 35)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Сохрани свой вайб").font(.headline)
+                            Text("Сохрани свою волну").font(.headline)
                             Text("Жанры и фильтры, которые можно включить одним тапом.")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.subheadline).foregroundStyle(BrowseInk.muted)
                         }
                         Spacer(minLength: 0)
-                    }.padding(15).frame(maxWidth: .infinity, alignment: .leading).glassSurface(radius: 23)
+                        Image(systemName: "plus").foregroundStyle(BrowseInk.muted)
+                    }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(BrowseInk.base, in: RoundedRectangle(cornerRadius: 16))
+                        .contentShape(Rectangle())
                 }.buttonStyle(.plain)
             } else {
-                ForEach(Array(model.waveRecipes.prefix(3))) { recipe in
-                    quickRecipe(recipe)
+                VStack(spacing: 0) {
+                    Rectangle().fill(BrowseInk.stroke).frame(height: 1)
+                    ForEach(Array(model.waveRecipes.prefix(3).enumerated()), id: \.element.id) { index, recipe in
+                        quickRecipe(recipe, order: index + 1)
+                        Rectangle().fill(BrowseInk.stroke).frame(height: 1).accessibilityHidden(true)
+                    }
                 }
             }
         }
     }
 
-    private func quickRecipe(_ recipe: WaveRecipe) -> some View {
+    private func quickRecipe(_ recipe: WaveRecipe, order: Int) -> some View {
         let selected = model.waveCatalog.valid(recipe.preferences) == model.wavePreferences
-        return HStack(spacing: 6) {
-            Button {
-                model.useWaveRecipe(recipe)
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: selected ? "checkmark.circle.fill" : "waveform")
-                        .foregroundStyle(preferences.accent).frame(width: 26)
+        return HStack(spacing: 8) {
+            Button { model.useWaveRecipe(recipe) } label: {
+                HStack(spacing: 13) {
+                    Text(String(format: "%02d", order)).font(.caption.monospaced()).foregroundStyle(BrowseInk.muted)
+                        .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(recipe.name).font(.headline)
-                        Text(selected ? "Фильтры выбраны" : recipe.detail).font(.caption).foregroundStyle(.secondary)
+                        Text(selected ? "Фильтры выбраны" : recipe.detail).font(.caption).foregroundStyle(BrowseInk.muted)
                     }
                     Spacer(minLength: 0)
-                }.frame(minHeight: 56).padding(.leading, 14).contentShape(Rectangle())
+                    if selected { Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(preferences.accent) }
+                }.frame(minHeight: 57).contentShape(Rectangle())
             }.buttonStyle(.plain)
                 .accessibilityLabel("Применить \(recipe.name)")
                 .accessibilityAddTraits(selected ? [.isSelected] : [])
-            Button {
-                model.useWaveRecipe(recipe, start: true)
-            } label: {
-                Image(systemName: "play.fill").font(.subheadline.weight(.semibold)).foregroundStyle(preferences.accent)
-                    .frame(width: 46, height: 50).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel("Запустить \(recipe.name)").padding(.trailing, 5)
-        }.glassSurface(radius: 21)
+            Button { model.useWaveRecipe(recipe, start: true) } label: {
+                Image(systemName: "play.fill").font(.subheadline.weight(.semibold))
+                    .frame(width: 50, height: 51).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Запустить \(recipe.name)")
+        }
     }
 
     private var recent: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            Text("Недавнее").font(.title2.bold())
-            ForEach(Array(model.recent.prefix(4).enumerated()), id: \.offset) { index, track in
-                TrackRow(track: track) { model.play(model.recent, at: index) }
+        VStack(alignment: .leading, spacing: 12) {
+            BrowseSectionHeading(title: "Недавнее", eyebrow: "Продолжай слушать")
+            VStack(spacing: 0) {
+                ForEach(Array(model.recent.prefix(4).enumerated()), id: \.offset) { index, song in
+                    TrackRow(track: song) { model.play(model.recent, at: index) }
+                    Rectangle().fill(BrowseInk.stroke).frame(height: 1).accessibilityHidden(true)
+                }
             }
         }
     }
 
     private var recommendations: some View {
-        VStack(alignment: .leading, spacing: 30) {
+        VStack(alignment: .leading, spacing: 24) {
             ForEach(model.recommendations) { section in RecommendationShelf(section: section) }
             if model.recommendationsLoading { ProgressView("Загружаем рекомендации…").frame(maxWidth: .infinity) }
             if let error = model.recommendationsError {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Рекомендации пока не загрузились").font(.headline)
-                    Text(error).font(.footnote).foregroundStyle(.secondary)
-                    Button("Повторить") { Task { await model.loadRecommendations() } }
-                }
+                BrowseStageNote(title: "Рекомендации пока не загрузились", detail: error, icon: "wifi.exclamationmark",
+                                actionTitle: "Повторить", action: { Task { await model.loadRecommendations() } })
             }
         }
     }
 
     private var likes: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             if !model.likedTracks.isEmpty {
                 HStack {
-                    Text("На повторе").font(.title2.bold())
-                    Spacer()
-                    NavigationLink(value: MusicRoute.likes) { Image(systemName: "chevron.right").foregroundStyle(.secondary) }
-                        .accessibilityLabel("Все понравившиеся треки")
+                    BrowseSectionHeading(title: "На повторе", eyebrow: "Из любимого")
+                    NavigationLink(value: MusicRoute.likes) {
+                        Image(systemName: "arrow.up.right").font(.subheadline.weight(.semibold)).frame(width: 44, height: 44)
+                    }.buttonStyle(.plain).accessibilityLabel("Все понравившиеся треки")
                 }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 15) {
-                        ForEach(Array(model.likedTracks.prefix(8).enumerated()), id: \.offset) { index, track in
-                            Button { model.play(model.likedTracks, at: index) } label: {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    ArtworkView(url: track.artworkURL, seed: track.id.value).frame(width: 155, height: 155)
-                                    Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                    Text(track.artistName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }.frame(width: 155, alignment: .leading)
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }.fullWidthCarousel()
+                TrackRail(tracks: model.likedTracks, shows: 8) { index in model.play(model.likedTracks, at: index) }
             }
             if model.libraryLoading { ProgressView().frame(maxWidth: .infinity) }
             if let error = model.libraryError {
-                Text(error).font(.subheadline).foregroundStyle(.secondary)
-                Button("Повторить загрузку") { Task { await model.loadLibrary() } }
+                BrowseStageNote(title: "Медиатека не загрузилась", detail: error, icon: "wifi.exclamationmark",
+                                actionTitle: "Повторить", action: { Task { await model.loadLibrary() } })
             }
         }
     }
@@ -249,48 +270,13 @@ struct HomeScreen: View {
         if model.account == nil, !model.isDemo { model.loginPresented = true }
     }
 
-
-    private var waveHero: some View {
-                VStack(alignment: .leading, spacing: 8) {
-                    DotWave(active: playback.isWave && playback.isPlaying, burst: waveBurst).frame(height: 250)
-
-                    HStack(alignment: .center, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text("Моя волна").font(.system(size: 37, weight: .heavy, design: preferences.settings.font.design)).tracking(-1.1)
-                            Text("Музыка под тебя").font(.title3).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
-                        Button {
-                            model.activateWave()
-                        } label: {
-                            Group {
-                                if (playback.waveLoading && playback.track == nil) || (waveControlActive && playback.busy) { ProgressView().tint(.black) }
-                                else { Image(systemName: waveControlActive && playback.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 26)) }
-                            }.foregroundStyle(.black).frame(width: 72, height: 72).background(.white, in: Circle())
-                        }.accessibilityLabel("Моя волна").accessibilityIdentifier("start-my-wave")
-                            .disabled(playback.waveLoading && playback.track == nil)
-                    }
-                    HStack(spacing: 10) {
-                        Button { waveSettingsPresented = true } label: {
-                            Label("Настроить", systemImage: "slider.horizontal.3").font(.system(size: 14, weight: .medium))
-                                .padding(.horizontal, 17).padding(.vertical, 12).glassSurface(radius: 24)
-                        }.accessibilityIdentifier("wave-settings")
-                        Button { remixWave() } label: {
-                            Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 17)).frame(width: 44, height: 44).glassSurface(radius: 24)
-                        }.accessibilityLabel("Встряхнуть волну").accessibilityIdentifier("remix-wave")
-                        Spacer()
-                    }.buttonStyle(.plain).padding(.top, 16)
-                    if shakeEnabled { Text("Встряхни iPhone — услышь новое").font(.caption).foregroundStyle(.secondary).padding(.top, 5) }
-                    if let error = playback.errorMessage, playback.isWave || playback.track == nil {
-                        Text(error).font(.footnote).foregroundStyle(.secondary).padding(.top, 8)
-                    }
-                }
-    }
     private func remixWave() {
         guard !playback.waveLoading else { return }
         if preferences.settings.haptics { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-        waveBurst += 1; model.startWave()
+        waveBurst += 1
+        model.startWave()
     }
+
     private var waveControlActive: Bool { playback.isWave || (model.isDemo && playback.track != nil) }
     private func updateMotion() {
         if shakeEnabled, scenePhase == .active, preferences.homeLayout.visible.contains(.wave), !waveSettingsPresented, !waveRecipesPresented, !homeLayoutPresented, !model.playerPresented, !model.loginPresented { shake.start() }
@@ -298,37 +284,49 @@ struct HomeScreen: View {
     }
 }
 
+private struct TrackRail: View {
+    let tracks: [Track]
+    let shows: Int
+    let play: (Int) -> Void
+    @ScaledMetric(relativeTo: .body) private var cardWidth: CGFloat = 157
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(alignment: .top, spacing: 14) {
+                ForEach(Array(tracks.prefix(shows).enumerated()), id: \.offset) { index, song in
+                    Button { play(index) } label: {
+                        BrowseCoverTile(artwork: song.artworkURL, seed: song.id.value, title: song.title, subtitle: song.artistName)
+                            .frame(width: min(cardWidth, 236), alignment: .leading)
+                    }.buttonStyle(.plain).accessibilityLabel("\(song.title), \(song.artistName)")
+                }
+            }.scrollTargetLayout()
+        }.scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned).fullWidthCarousel()
+    }
+}
+
 private struct RecommendationShelf: View {
     @EnvironmentObject private var model: AppModel
     let section: RecommendationSection
+    @ScaledMetric(relativeTo: .body) private var cardWidth: CGFloat = 158
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(section.title).font(.title2.bold())
-            if !section.tracks.isEmpty {
-                ForEach(Array(section.tracks.prefix(5).enumerated()), id: \.offset) { index, song in
-                    TrackRow(track: song) { model.play(section.tracks, at: index) }
-                }
-            }
+        VStack(alignment: .leading, spacing: 13) {
+            BrowseSectionHeading(title: section.title)
             if !section.albums.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 15) {
-                        ForEach(section.albums) { album in AlbumTile(album: album).frame(width: 155) }
-                    }
-                }.fullWidthCarousel()
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(section.albums) { album in AlbumTile(album: album).frame(width: min(cardWidth, 236)) }
+                    }.scrollTargetLayout()
+                }.scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned).fullWidthCarousel()
             }
             if !section.playlists.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 15) {
-                        ForEach(section.playlists) { playlist in
-                            NavigationLink(value: MusicRoute.playlist(user: playlist.owner.uid.value, kind: playlist.kind.value)) {
-                                VStack(alignment: .leading, spacing: 8) {
-                                    ArtworkView(url: playlist.artworkURL, seed: playlist.id).frame(width: 155, height: 155)
-                                    Text(playlist.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                                }.frame(width: 155, alignment: .leading)
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }.fullWidthCarousel()
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(section.playlists) { playlist in BrowsePlaylistTile(playlist: playlist).frame(width: min(cardWidth, 236)) }
+                    }.scrollTargetLayout()
+                }.scrollIndicators(.hidden).scrollTargetBehavior(.viewAligned).fullWidthCarousel()
+            }
+            if !section.tracks.isEmpty {
+                TrackRail(tracks: section.tracks, shows: 6) { index in model.play(section.tracks, at: index) }
             }
         }
     }
@@ -351,78 +349,34 @@ struct SearchScreen: View {
     @State private var page = 0
     @State private var requestID = UUID()
     @State private var linkRoute: MusicRoute?
+    @State private var resolvedLink: (query: String, route: MusicRoute)?
     @FocusState private var focused: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var normalizedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var hasResults: Bool {
+        !result.tracks.isEmpty || !result.artists.isEmpty || !result.albums.isEmpty || !result.playlists.isEmpty
+    }
+
     var body: some View {
         TrackingScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                HStack(spacing: 12) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Поиск", text: $query).focused($focused)
-                        .autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search)
-                        .onSubmit { focused = false; model.rememberSearch(query) }
-                        .accessibilityIdentifier("search-field")
-                    if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.accessibilityLabel("Очистить поиск") }
-                }.padding(.horizontal, 18).padding(.vertical, 16).glassSurface(radius: 30).padding(.top, 14)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(SearchFilter.allCases, id: \.self) { item in
-                            Button { filter = item } label: {
-                                Text(item.title).font(.subheadline.weight(.medium)).padding(.horizontal, 18).padding(.vertical, 12)
-                                    .foregroundStyle(item == filter ? .black : .white)
-                                    .background(item == filter ? .white : .white.opacity(0.07), in: Capsule())
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                }.fullWidthCarousel()
-                if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    HStack {
-                        Text("Недавнее").foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Очистить") { model.searchHistory = []; UserDefaults.standard.removeObject(forKey: "searchHistory") }.font(.caption).foregroundStyle(.secondary)
-                    }
-                    ForEach(model.searchHistory, id: \.self) { text in
-                        Button { query = text; focused = false } label: {
-                            HStack { Image(systemName: "clock"); Text(text); Spacer(); Image(systemName: "arrow.up.left") }.foregroundStyle(.secondary).padding(.vertical, 7)
-                        }
-                    }
-                    if model.searchHistory.isEmpty { StatusCard(title: "Найди своё звучание", icon: "sparkle.magnifyingglass", detail: "Поиск по каталогу Яндекс Музыки") }
-                } else if loading, page == 0 { ProgressView("Ищем музыку…").frame(maxWidth: .infinity).padding(40) }
-                else if let error { StatusCard(title: "Не получилось загрузить", icon: "wifi.exclamationmark", detail: error) }
-                else {
-                    if !result.artists.isEmpty {
-                        Text("Артисты").font(.title2.bold())
-                        if filter == .artist {
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 14)], spacing: 14) {
-                                ForEach(result.artists) { artist in ArtistCard(artist: artist) }
-                            }
-                        } else {
-                            ArtistCardShelf(artists: result.artists)
-                        }
-                    }
-                    if !result.tracks.isEmpty {
-                        Text("Треки").font(.title2.bold())
-                        LazyVStack(spacing: 6) {
-                            ForEach(Array(result.tracks.enumerated()), id: \.offset) { index, song in
-                                TrackRow(track: song) { focused = false; model.rememberSearch(query); model.play(result.tracks, at: index) }
-                            }
-                        }
-                        if result.hasMore { Button { Task { await search(more: true) } } label: { HStack { if loading { ProgressView() }; Text("Показать ещё") }.frame(maxWidth: .infinity).padding() }.disabled(loading) }
-                    }
-                    if !result.albums.isEmpty {
-                        Text("Альбомы").font(.title2.bold())
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 20) {
-                            ForEach(result.albums) { album in AlbumTile(album: album) }
-                        }
-                    }
-                    if !result.playlists.isEmpty {
-                        Text("Плейлисты").font(.title2.bold())
-                        ForEach(result.playlists) { playlist in PlaylistLink(playlist: playlist) }
-                    }
-                    if result.tracks.isEmpty, result.artists.isEmpty, result.albums.isEmpty, result.playlists.isEmpty {
-                        StatusCard(title: "Ничего не найдено", icon: "magnifyingglass", detail: "Попробуй другое название или исполнителя")
-                    }
+            VStack(alignment: .leading, spacing: 20) {
+                VolnaEditorialHeader(kicker: "Каталог", title: "Поиск")
+                queryField
+                filters
+                if normalizedQuery.isEmpty { discovery }
+                else if loading, !hasResults { pendingResults }
+                else if let error, !hasResults {
+                    BrowseStageNote(title: "Не получилось загрузить", detail: error, icon: "wifi.exclamationmark",
+                                    actionTitle: "Повторить", action: { Task { await search() } })
+                } else if hasResults { resultContent }
+                else if let resolvedLink, resolvedLink.query == normalizedQuery {
+                    NavigationLink(value: resolvedLink.route) {
+                        Label("Открыть по ссылке", systemImage: "link").font(.headline).frame(minHeight: 44)
+                    }.buttonStyle(.plain)
+                } else {
+                    BrowseStageNote(title: "Ничего не найдено", detail: "Попробуй другое название, исполнителя или выбери «Всё».", icon: "magnifyingglass")
                 }
-            }.pagePadding().padding(.bottom, 25)
+            }.pagePadding().padding(.top, 14).padding(.bottom, 28)
         }
         .scrollDismissesKeyboard(.interactively)
         .task(id: query + "|" + filter.rawValue) { await search() }
@@ -435,10 +389,173 @@ struct SearchScreen: View {
             }
         }
     }
+
+    private var queryField: some View {
+        HStack(spacing: 13) {
+            Image(systemName: "magnifyingglass").font(.title3.weight(.medium)).foregroundStyle(BrowseInk.muted)
+                .accessibilityHidden(true)
+            TextField("Трек, артист или ссылка", text: $query).focused($focused)
+                .font(.body.weight(.medium)).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.search)
+                .onSubmit { focused = false; model.rememberSearch(query) }
+                .accessibilityLabel("Поиск").accessibilityIdentifier("search-field")
+            if !query.isEmpty {
+                Button { query = ""; focused = true } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(BrowseInk.muted)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Очистить поиск")
+            }
+        }.padding(.leading, 15).padding(.trailing, 5).frame(minHeight: 56)
+            .background(BrowseInk.base, in: RoundedRectangle(cornerRadius: 14))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14).strokeBorder(
+                    focused ? Color.white.opacity(0.55) : BrowseInk.stroke, lineWidth: focused ? 1.15 : 0.75
+                ).allowsHitTesting(false)
+            }
+    }
+
+    private var filters: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 20) {
+                ForEach(SearchFilter.allCases, id: \.self) { item in
+                    Button { filter = item } label: {
+                        Text(item.title).font(.subheadline.weight(item == filter ? .bold : .medium))
+                            .foregroundStyle(item == filter ? BrowseInk.paper : BrowseInk.muted)
+                            .frame(minWidth: 43, minHeight: 44)
+                            .overlay(alignment: .bottom) {
+                                Rectangle().fill(item == filter ? BrowseInk.paper : .clear).frame(height: 2)
+                            }.contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityAddTraits(item == filter ? .isSelected : [])
+                }
+            }
+        }.scrollIndicators(.hidden).fullWidthCarousel()
+            .overlay(alignment: .bottom) { Rectangle().fill(BrowseInk.stroke).frame(height: 1).allowsHitTesting(false) }
+    }
+
+    private var discovery: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            if !model.searchHistory.isEmpty {
+                HStack {
+                    BrowseSectionHeading(title: "Недавние запросы")
+                    Button("Очистить") {
+                        model.searchHistory = []
+                        UserDefaults.standard.removeObject(forKey: "searchHistory")
+                    }.buttonStyle(.plain).font(.subheadline).foregroundStyle(BrowseInk.muted).frame(minHeight: 44)
+                }
+                VStack(spacing: 0) {
+                    ForEach(model.searchHistory, id: \.self) { text in
+                        Button { query = text; focused = false } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "clock").foregroundStyle(BrowseInk.muted).frame(width: 22)
+                                Text(text).font(.body.weight(.medium))
+                                Spacer(minLength: 0)
+                                Image(systemName: "arrow.up.left").font(.caption.weight(.semibold)).foregroundStyle(BrowseInk.muted)
+                            }.frame(minHeight: 52).contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityHint("Повторяет поиск")
+                        Rectangle().fill(BrowseInk.stroke).frame(height: 1).accessibilityHidden(true)
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 11) {
+                    BrowseKicker(title: "Поиск по Яндекс Музыке")
+                    Image(systemName: "magnifyingglass").font(.system(size: 61, weight: .ultraLight))
+                        .foregroundStyle(Color(white: 0.40)).padding(.vertical, 12).accessibilityHidden(true)
+                    Text("Найди то, что хочется слушать").font(.title2.weight(.bold)).tracking(-0.45)
+                    Text("Введи название трека, имя артиста или вставь ссылку на музыку.")
+                        .font(.subheadline).foregroundStyle(BrowseInk.muted)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                    .background(BrowseInk.base, in: RoundedRectangle(cornerRadius: 18))
+            }
+        }
+    }
+
+    private var pendingResults: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            ProgressView("Ищем музыку…").font(.subheadline)
+            ForEach(0..<3) { _ in
+                HStack(spacing: 12) {
+                    RoundedRectangle(cornerRadius: 5).fill(.white.opacity(0.09)).frame(width: 46, height: 46)
+                    VStack(alignment: .leading, spacing: 7) {
+                        Capsule().fill(.white.opacity(0.10)).frame(width: 126, height: 8)
+                        Capsule().fill(.white.opacity(0.065)).frame(width: 83, height: 7)
+                    }
+                }.padding(.vertical, 4).accessibilityHidden(true)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var resultContent: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            if !result.artists.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    BrowseSectionHeading(title: "Артисты")
+                    if filter == .artist {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 175 : 137), spacing: 14)], spacing: 16) {
+                            ForEach(result.artists) { artist in ArtistCard(artist: artist) }
+                        }
+                    } else { ArtistCardShelf(artists: result.artists) }
+                }
+            }
+            if !result.tracks.isEmpty { trackResults }
+            if !result.albums.isEmpty { albumResults }
+            if !result.playlists.isEmpty { playlistResults }
+        }
+    }
+
+    private var trackResults: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            BrowseSectionHeading(title: "Треки")
+            LazyVStack(spacing: 0) {
+                ForEach(Array(result.tracks.enumerated()), id: \.offset) { index, song in
+                    TrackRow(track: song) { focused = false; model.rememberSearch(query); model.play(result.tracks, at: index) }
+                    Rectangle().fill(BrowseInk.stroke).frame(height: 1).accessibilityHidden(true)
+                }
+            }
+            if result.hasMore {
+                Button { Task { await search(more: true) } } label: {
+                    HStack { if loading { ProgressView() }; Text("Показать ещё"); Image(systemName: "arrow.down") }
+                        .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 49)
+                }.disabled(loading).buttonStyle(.plain)
+            }
+            if let error, hasResults {
+                Text(error).font(.footnote).foregroundStyle(BrowseInk.muted)
+            }
+        }
+    }
+
+    private var grid: [GridItem] { [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 190 : 136), spacing: 14, alignment: .top)] }
+    private var albumResults: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            BrowseSectionHeading(title: "Альбомы")
+            LazyVGrid(columns: grid, alignment: .leading, spacing: 18) {
+                ForEach(result.albums) { album in AlbumTile(album: album) }
+            }
+        }
+    }
+    private var playlistResults: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            BrowseSectionHeading(title: "Плейлисты")
+            LazyVGrid(columns: grid, alignment: .leading, spacing: 18) {
+                ForEach(result.playlists) { playlist in BrowsePlaylistTile(playlist: playlist) }
+            }
+        }
+    }
+
+    private func openLink(_ route: MusicRoute, query: String) {
+        if resolvedLink?.query != query {
+            focused = false
+            linkRoute = route
+        }
+        resolvedLink = (query, route)
+    }
+
     private func search(more: Bool = false) async {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let expected = UUID(); requestID = expected
-        if !more { result = SearchPage(); page = 0 }
+        let text = normalizedQuery
+        let expected = UUID()
+        requestID = expected
+        if !more {
+            result = SearchPage(); page = 0
+            if resolvedLink?.query != text { resolvedLink = nil }
+        }
         error = nil
         guard !text.isEmpty else { loading = false; return }
         loading = true
@@ -446,23 +563,34 @@ struct SearchScreen: View {
         do {
             if !more { try await Task.sleep(nanoseconds: 350_000_000) }
             try Task.checkCancellation()
+            guard expected == requestID else { return }
             if model.isDemo {
                 var demo = SearchPage()
                 if filter == .all || filter == .track {
-                    demo.tracks = Demo.tracks.filter { text.isEmpty || $0.title.localizedCaseInsensitiveContains(text) || $0.artistName.localizedCaseInsensitiveContains(text) }
+                    demo.tracks = Demo.tracks.filter { $0.title.localizedCaseInsensitiveContains(text) || $0.artistName.localizedCaseInsensitiveContains(text) }
                 }
                 if filter == .all || filter == .artist {
-                    demo.artists = ArtistDemoCatalog.artists.filter { text.isEmpty || $0.name.localizedCaseInsensitiveContains(text) }
+                    demo.artists = ArtistDemoCatalog.artists.filter { $0.name.localizedCaseInsensitiveContains(text) }
+                }
+                if filter == .all || filter == .album {
+                    let fixtures = ArtistDemoCatalog.artists.flatMap { ArtistDemoCatalog.page($0.id.value).albums ?? [] }
+                    demo.albums = fixtures.filter { album in
+                        album.title.localizedCaseInsensitiveContains(text) || (album.artists ?? []).contains { $0.name.localizedCaseInsensitiveContains(text) }
+                    }
                 }
                 result = demo
                 return
             }
             if let url = URL(string: text), let link = MusicLink(url: url) {
                 switch link {
-                case .track(let id): result.tracks = try await model.api.tracks([id])
-                case .artist(let id): linkRoute = .artist(id)
-                case .album(let id): linkRoute = .album(id)
-                case .playlist(let user, let kind): linkRoute = .playlist(user: user, kind: kind)
+                case .track(let id):
+                    let tracks = try await model.api.tracks([id])
+                    try Task.checkCancellation()
+                    guard expected == requestID else { return }
+                    result.tracks = tracks
+                case .artist(let id): openLink(.artist(id), query: text)
+                case .album(let id): openLink(.album(id), query: text)
+                case .playlist(let user, let kind): openLink(.playlist(user: user, kind: kind), query: text)
                 }
                 return
             }
@@ -479,66 +607,187 @@ struct SearchScreen: View {
     }
 }
 
+
 struct LibraryScreen: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var playback: PlaybackService
+    @Environment(\.dynamicTypeSize) private var textSize
+
     var body: some View {
         TrackingScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                Text("Медиатека").font(.largeTitle.bold()).padding(.top, 12)
-                if model.account == nil, !model.isDemo {
-                    StatusCard(title: "Всё любимое — здесь", icon: "heart", detail: "Войди в Яндекс, чтобы открыть свою коллекцию")
-                    Button("Войти через Яндекс") { model.loginPresented = true }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black).frame(maxWidth: .infinity)
-                } else {
-                    NavigationLink(value: MusicRoute.likes) {
-                        HStack(spacing: 18) {
-                            Image(systemName: "heart.fill").font(.system(size: 30, weight: .light)).frame(width: 55, height: 60)
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Мне нравится").font(.title3.bold())
-                                Text("\(model.likedIDs.count) треков").font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                        }.padding(20).glassSurface(radius: 25)
-                    }.buttonStyle(.plain)
-                    NavigationLink {
-                        MomentsScreen()
-                    } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: "bookmark").font(.system(size: 24)).frame(width: 42)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Моменты").font(.headline)
-                                Text("Метки любимых фрагментов").font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 4)
-                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                        }.padding(.horizontal, 18).padding(.vertical, 15).glassSurface(radius: 22)
-                    }.buttonStyle(.plain).accessibilityIdentifier("library-moments")
-                    if model.libraryLoading { ProgressView().frame(maxWidth: .infinity) }
+            VStack(alignment: .leading, spacing: 21) {
+                VolnaEditorialHeader(kicker: "Моя коллекция", title: "Медиатека")
+                if model.account == nil, !model.isDemo { signedOut }
+                else {
+                    LikedCollectionCover(tracks: model.likedTracks, count: model.likedIDs.count)
+                    libraryActions
+                    if model.libraryLoading { ProgressView("Обновляем медиатеку…").font(.subheadline) }
                     if let error = model.libraryError {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(error).font(.footnote).foregroundStyle(.secondary)
-                            Button("Повторить загрузку") { Task { await model.loadLibrary() } }
-                        }
+                        BrowseStageNote(title: "Медиатека не загрузилась", detail: error, icon: "wifi.exclamationmark",
+                                        actionTitle: "Повторить", action: { Task { await model.loadLibrary() } })
                     }
-                    Text("Мои плейлисты").font(.title2.bold())
-                    ForEach(model.playlists) { playlist in PlaylistLink(playlist: playlist) }
-                    if model.playlists.isEmpty, !model.libraryLoading {
-                        Text(model.isDemo ? "Демо показывает оформление. Твои плейлисты появятся после входа." : "У тебя пока нет плейлистов.").foregroundStyle(.secondary).font(.subheadline)
-                    }
-                    if model.isDemo {
-                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 18) {
-                            ForEach(Demo.tracks) { song in
-                                Button { model.play(Demo.tracks, at: Demo.tracks.firstIndex(of: song) ?? 0) } label: {
-                                    VStack(alignment: .leading, spacing: 9) {
-                                        ArtworkView(url: nil, seed: song.id.value).aspectRatio(1, contentMode: .fit)
-                                        Text(song.title).font(.subheadline.bold())
-                                    }
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                    }
+                    playlists
+                    if model.isDemo { demoRail }
                 }
-            }.pagePadding().padding(.bottom, 25)
+            }.pagePadding().padding(.top, 14).padding(.bottom, 28)
         }.refreshable { await model.loadLibrary() }
+    }
+
+    private var signedOut: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Image(systemName: "heart").font(.system(size: 47, weight: .ultraLight)).foregroundStyle(BrowseInk.muted)
+                .accessibilityHidden(true)
+            Text("Коллекция начинается здесь").font(.title2.weight(.bold)).tracking(-0.4)
+            Text("Войди через Яндекс, чтобы открыть любимые треки и сохранённые плейлисты.")
+                .font(.subheadline).foregroundStyle(BrowseInk.muted)
+            Button("Войти через Яндекс") { model.loginPresented = true }
+                .buttonStyle(.borderedProminent).tint(BrowseInk.paper).foregroundStyle(.black).controlSize(.large)
+        }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+            .background(BrowseInk.base, in: RoundedRectangle(cornerRadius: 19))
+    }
+
+    private var libraryActions: some View {
+        VStack(spacing: 0) {
+            NavigationLink { MomentsScreen().modifier(BrowseDockDetail()) } label: {
+                LibraryActionRow(symbol: "bookmark", title: "Моменты",
+                                 caption: playback.moments.isEmpty ? "Метки любимых фрагментов" : "Сохранено: \(playback.moments.count)")
+            }.buttonStyle(.plain).accessibilityIdentifier("library-moments")
+            Rectangle().fill(BrowseInk.stroke).frame(height: 1).accessibilityHidden(true)
+            NavigationLink { QueueScreen().modifier(BrowseDockDetail()) } label: {
+                LibraryActionRow(symbol: "text.line.first.and.arrowtriangle.forward", title: "Очередь",
+                                 caption: playback.queue.tracks.isEmpty ? "Пока ничего не играет" : "Порядок текущего воспроизведения")
+            }.buttonStyle(.plain).accessibilityIdentifier("library-queue")
+            Rectangle().fill(BrowseInk.stroke).frame(height: 1).accessibilityHidden(true)
+        }
+    }
+
+    private var playlists: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            BrowseSectionHeading(title: "Мои плейлисты")
+            if model.playlists.isEmpty, !model.libraryLoading, model.libraryError == nil {
+                BrowseStageNote(title: "Нет сохранённых плейлистов",
+                                detail: model.isDemo ? "Твои плейлисты появятся после входа." : "Когда сохранишь плейлист в Яндекс Музыке, он появится здесь.",
+                                icon: "music.note.list")
+            } else if !model.playlists.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 190 : 136), spacing: 14, alignment: .top)],
+                          alignment: .leading, spacing: 18) {
+                    ForEach(model.playlists) { playlist in BrowsePlaylistTile(playlist: playlist) }
+                }
+            }
+        }
+    }
+
+    private var demoRail: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            BrowseSectionHeading(title: "Демо-треки")
+            TrackRail(tracks: Demo.tracks, shows: Demo.tracks.count) { index in model.play(Demo.tracks, at: index) }
+        }
+    }
+}
+
+private struct LikedCollectionCover: View {
+    let tracks: [Track]
+    let count: Int
+
+    private var art: [Track] {
+        var seen = Set<URL>()
+        return Array(tracks.filter { song in
+            if let url = song.artworkURL { return seen.insert(url).inserted }
+            return song.id.value.hasPrefix("demo-")
+        }.prefix(4))
+    }
+
+    var body: some View {
+        NavigationLink(value: MusicRoute.likes) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    BrowseKicker(title: "Избранное")
+                    Spacer()
+                    Image(systemName: "heart.fill").font(.subheadline.weight(.semibold))
+                        .frame(width: 41, height: 41)
+                        .background(.black.opacity(0.35), in: Circle())
+                        .overlay { Circle().strokeBorder(BrowseInk.stroke, lineWidth: 0.75) }
+                        .accessibilityHidden(true)
+                }
+                Color.clear.frame(height: 41).accessibilityHidden(true)
+                Text("Мне нравится").font(.largeTitle.weight(.heavy)).tracking(-1.1)
+                    .foregroundStyle(BrowseInk.paper).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 9) {
+                    Text("Треков: \(count.formatted())").font(.subheadline).foregroundStyle(BrowseInk.paper)
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.up.right").font(.subheadline.weight(.semibold)).accessibilityHidden(true)
+                }
+            }.padding(17).frame(maxWidth: .infinity, alignment: .leading)
+                .background { artBackdrop }
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 22).strokeBorder(BrowseInk.stroke, lineWidth: 0.75)
+                        .allowsHitTesting(false)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Мне нравится")
+        .accessibilityValue("Треков: \(count.formatted())")
+        .accessibilityIdentifier("library-likes")
+    }
+
+    private var artBackdrop: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .trailing) {
+                Color(white: 0.095)
+                if art.isEmpty {
+                    Image(systemName: "heart").font(.system(size: 133, weight: .ultraLight))
+                        .foregroundStyle(.white.opacity(0.16)).padding(.trailing, 22)
+                        .rotationEffect(.degrees(-9))
+                } else {
+                    let side = min(proxy.size.width * 0.28, 118)
+                    HStack(spacing: 2) {
+                        ForEach(Array(art.prefix(3).enumerated()), id: \.offset) { index, song in
+                            BrowseArtwork(url: song.artworkURL, seed: song.id.value, glyph: "heart", radius: 5)
+                                .frame(width: side, height: side)
+                                .offset(y: index.isMultiple(of: 2) ? -17 : 18)
+                        }
+                    }.rotationEffect(.degrees(-12)).padding(.trailing, -13)
+                }
+                LinearGradient(stops: [
+                    .init(color: Color(white: 0.075), location: 0.05),
+                    .init(color: Color(white: 0.075).opacity(0.83), location: 0.38),
+                    .init(color: .black.opacity(0.27), location: 1)
+                ], startPoint: .leading, endPoint: .trailing)
+                LinearGradient(colors: [.clear, .black.opacity(0.56)], startPoint: .center, endPoint: .bottom)
+            }.clipped()
+        }.accessibilityHidden(true)
+    }
+}
+
+private struct BrowseDockDetail: ViewModifier {
+    @EnvironmentObject private var dock: BottomDockState
+    @State private var key = UUID()
+    func body(content: Content) -> some View {
+        content
+            .toolbar(.visible, for: .navigationBar)
+            .onAppear { dock.appear(key, detail: true) }
+            .onDisappear { dock.disappear(key) }
+    }
+}
+
+private struct LibraryActionRow: View {
+    let symbol: String
+    let title: String
+    let caption: String
+    var body: some View {
+        HStack(spacing: 13) {
+            Image(systemName: symbol).font(.title3.weight(.light)).frame(width: 29)
+                .foregroundStyle(BrowseInk.paper).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.headline.weight(.semibold))
+                Text(caption).font(.caption).foregroundStyle(BrowseInk.muted)
+            }
+            Spacer(minLength: 8)
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(BrowseInk.muted)
+                .accessibilityHidden(true)
+        }.padding(.vertical, 12).frame(minHeight: 55).contentShape(Rectangle())
     }
 }
 
@@ -546,27 +795,24 @@ struct AlbumTile: View {
     let album: Album
     var body: some View {
         NavigationLink(value: MusicRoute.album(album.id.value)) {
-            VStack(alignment: .leading, spacing: 8) {
-                ArtworkView(url: album.artworkURL, seed: album.id.value).aspectRatio(1, contentMode: .fit)
-                Text(album.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                Text(album.year.map(String.init) ?? album.artists?.first?.name ?? "Альбом").font(.caption).foregroundStyle(.secondary)
-            }
-        }.buttonStyle(.plain)
+            BrowseCoverTile(artwork: album.artworkURL, seed: album.id.value, title: album.title,
+                            subtitle: albumSubtitle)
+        }.buttonStyle(.plain).accessibilityIdentifier("browse-album-" + album.id.value)
+    }
+
+    private var albumSubtitle: String {
+        let year = (album.catalogDate?.year).map { String($0) }
+        let fields = [album.artists?.first?.name, year].compactMap { $0 }
+        return fields.isEmpty ? "Альбом" : fields.joined(separator: " · ")
     }
 }
 
-struct PlaylistLink: View {
+private struct BrowsePlaylistTile: View {
     let playlist: Playlist
     var body: some View {
         NavigationLink(value: MusicRoute.playlist(user: playlist.owner.uid.value, kind: playlist.kind.value)) {
-            HStack(spacing: 15) {
-                ArtworkView(url: playlist.artworkURL, seed: playlist.id).frame(width: 64, height: 64)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(playlist.title).font(.headline).lineLimit(2)
-                    Text("\(playlist.trackCount ?? 0) треков").font(.subheadline).foregroundStyle(.secondary)
-                }
-                Spacer(); Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-            }
-        }.buttonStyle(.plain)
+            BrowseCoverTile(artwork: playlist.artworkURL, seed: playlist.id, title: playlist.title,
+                            subtitle: playlist.trackCount.map { "Треков: \($0.formatted())" } ?? playlist.owner.name, glyph: "music.note.list")
+        }.buttonStyle(.plain).accessibilityIdentifier("browse-playlist-" + playlist.id)
     }
 }
