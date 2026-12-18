@@ -10,6 +10,7 @@ struct RootView: View {
     @State private var tab = 0
     @State private var keyboardVisible = false
     @State private var settingsPresented = false
+    @State private var loginAfterSettingsDismiss = false
     var body: some View {
         ZStack {
             preferences.background.ignoresSafeArea()
@@ -57,7 +58,12 @@ struct RootView: View {
         .environmentObject(dock)
         .onChange(of: tab) { _, _ in dock.resetScroll() }
         .sheet(isPresented: $model.loginPresented, onDismiss: model.cancelLogin) { LoginScreen().presentationDetents([.large]).presentationDragIndicator(.visible) }
-        .sheet(isPresented: $settingsPresented) { SettingsScreen().presentationDragIndicator(.visible) }
+        .sheet(isPresented: $settingsPresented, onDismiss: finishSettingsDismissal) {
+            SettingsScreen(onRequiresLogin: {
+                loginAfterSettingsDismiss = true
+                settingsPresented = false
+            }).presentationDragIndicator(.visible)
+        }
         .fullScreenCover(isPresented: $model.playerPresented) {
             PlayerScreen().environmentObject(dock).interactiveDismissDisabled()
         }
@@ -78,6 +84,12 @@ struct RootView: View {
             Button("Понятно", role: .cancel) { model.message = nil }
         } message: { Text(model.message ?? "") }
     }
+    private func finishSettingsDismissal() {
+        guard loginAfterSettingsDismiss else { return }
+        loginAfterSettingsDismiss = false
+        if model.account == nil { model.loginPresented = true }
+    }
+
     private func tabButton(_ index: Int, _ title: String, _ symbol: String) -> some View {
         Button {
             withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { tab = index }

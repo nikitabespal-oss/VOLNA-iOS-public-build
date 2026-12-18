@@ -8,7 +8,14 @@ enum AppAccent: String, Codable, CaseIterable {
 enum AppSkin: String, Codable, CaseIterable {
     case oled, graphite, midnight
     var title: String { switch self { case .oled: return "OLED"; case .graphite: return "Графит"; case .midnight: return "Ночная" } }
-    var color: Color { switch self { case .oled: return .black; case .graphite: return Color(white: 0.065); case .midnight: return Color(red: 0.025, green: 0.035, blue: 0.08) } }
+    var rgb: AccentRGB {
+        switch self {
+        case .oled: return AccentRGB(red: 0, green: 0, blue: 0)
+        case .graphite: return AccentRGB(red: 0.065, green: 0.065, blue: 0.065)
+        case .midnight: return AccentRGB(red: 0.025, green: 0.035, blue: 0.08)
+        }
+    }
+    var color: Color { Color(red: rgb.red, green: rgb.green, blue: rgb.blue) }
 }
 enum PlayerBackground: String, Codable, CaseIterable {
     case cover, aurora, plain
@@ -31,6 +38,7 @@ enum AudioQuality: String, Codable, CaseIterable {
 }
 struct AppearanceSettings: Codable, Equatable {
     var accent = AppAccent.white
+    var customAccentHex: String? = nil
     var skin = AppSkin.oled
     var font = AppFont.system
     var glass = true
@@ -59,6 +67,7 @@ struct AppearanceSettings: Codable, Equatable {
     var autoAdvance = true
     func normalized() -> Self {
         var result = self
+        result.customAccentHex = customAccentHex.flatMap(AccentRGB.canonical)
         result.surfaceOpacity = surfaceOpacity.isFinite ? min(0.35, max(0.04, surfaceOpacity)) : 0.12
         result.coverRadius = coverRadius.isFinite ? min(28, max(0, coverRadius)) : 8
         result.backgroundIntensity = backgroundIntensity.isFinite ? min(0.9, max(0.1, backgroundIntensity)) : 0.65
@@ -75,20 +84,39 @@ struct AppearancePreset: Codable, Identifiable {
 @MainActor final class AppPreferences: ObservableObject {
     @Published var settings: AppearanceSettings { didSet { save() } }
     @Published private(set) var presets: [AppearancePreset]
+    @Published var homeLayout: HomeLayout { didSet { homeLayout.save(defaults: defaults) } }
     private let defaults: UserDefaults
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        homeLayout = HomeLayout.load(defaults: defaults)
         settings = defaults.data(forKey: "appearanceSettings").flatMap { try? JSONDecoder().decode(AppearanceSettings.self, from: $0) }?.normalized() ?? AppearanceSettings()
         presets = defaults.data(forKey: "appearancePresets").flatMap { try? JSONDecoder().decode([AppearancePreset].self, from: $0) } ?? []
     }
-    var accent: Color { settings.accent.color }
+    var accent: Color { accentColor(hex: settings.customAccentHex) }
+    func accentColor(hex: String?) -> Color {
+        guard let hex, let rgb = AccentRGB(hex: hex) else { return settings.accent.color }
+        let visible = rgb.legible(on: settings.skin.rgb)
+        return Color(red: visible.red, green: visible.green, blue: visible.blue)
+    }
     var background: Color { settings.skin.color }
     func reset() { settings = AppearanceSettings() }
-    func addPreset(_ name: String) {
-        let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
-        guard !trimmed.isEmpty else { return }
+    @discardableResult func addPreset(_ name: String) -> Bool {
+        guard let trimmed = presetName(name, except: nil), presets.count < 64 else { return false }
         presets.append(AppearancePreset(name: trimmed, settings: settings.normalized()))
         persistPresets()
+        return true
+    }
+    @discardableResult func renamePreset(_ id: UUID, _ name: String) -> Bool {
+        guard let index = presets.firstIndex(where: { $0.id == id }), let trimmed = presetName(name, except: id) else { return false }
+        presets[index] = AppearancePreset(id: id, name: trimmed, settings: presets[index].settings)
+        persistPresets()
+        return true
+    }
+    private func presetName(_ name: String, except: UUID?) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...60).contains(trimmed.count), trimmed.rangeOfCharacter(from: .controlCharacters) == nil,
+              !presets.contains(where: { $0.id != except && $0.name.compare(trimmed, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame }) else { return nil }
+        return trimmed
     }
     func removePreset(_ id: UUID) { presets.removeAll { $0.id == id }; persistPresets() }
     func importPreset(_ data: Data) throws {

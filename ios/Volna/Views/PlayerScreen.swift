@@ -2,10 +2,15 @@ import SwiftUI
 import MediaPlayer
 
 private enum PlayerSheet: Identifiable {
-    case queue, artist(String), artists([Artist]), settings
+    case queue, moments, artist(String), artists([Artist]), settings
     var id: String {
-        switch self { case .queue: return "queue"; case .artist(let id): return "artist-" + id; case .artists: return "artists"; case .settings: return "settings" }
+        switch self { case .queue: return "queue"; case .moments: return "moments"; case .artist(let id): return "artist-" + id; case .artists: return "artists"; case .settings: return "settings" }
     }
+}
+
+private struct MomentDraft {
+    let trackID: String
+    let position: Double
 }
 
 struct PlayerScreen: View {
@@ -16,6 +21,9 @@ struct PlayerScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sheet: PlayerSheet?
     @State private var swipeLeft = true
+    @State private var momentDraft: MomentDraft?
+    @State private var momentName = "Дроп"
+    @State private var saveMomentPresented = false
     @GestureState private var dragX: CGFloat = 0
 
     var body: some View {
@@ -60,6 +68,7 @@ struct PlayerScreen: View {
                 Group {
                     switch item {
                     case .queue: QueueScreen()
+                    case .moments: MomentsScreen { sheet = nil }
                     case .artist(let id): ArtistScreen(id: id)
                     case .artists(let artists): ArtistSelectionList(artists: artists)
                     case .settings: PlayerSettingsScreen()
@@ -67,6 +76,14 @@ struct PlayerScreen: View {
                 }.musicDestinations()
                     .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Готово") { sheet = nil } } }
             }.presentationDragIndicator(.visible)
+        }
+        .alert("Отметить момент", isPresented: $saveMomentPresented, presenting: momentDraft) { draft in
+            TextField("Название", text: $momentName)
+            Button("Сохранить") { playback.saveMoment(name: momentName, trackID: draft.trackID, position: draft.position) }
+                .disabled(TrackMoment.cleanName(momentName).isEmpty)
+            Button("Отмена", role: .cancel) {}
+        } message: { draft in
+            Text("Метка на \(timeLabel(draft.position)) сохранится в медиатеке на этом iPhone.")
         }
     }
 
@@ -86,6 +103,14 @@ struct PlayerScreen: View {
             Spacer()
             Menu {
                 Button("Очередь", systemImage: "list.bullet") { sheet = .queue }
+                if playback.canUseLocalFeatures, let current = playback.track {
+                    Button("Отметить момент", systemImage: "bookmark") {
+                        momentName = "Дроп"
+                        momentDraft = MomentDraft(trackID: current.playbackID, position: playback.presentationPosition())
+                        saveMomentPresented = true
+                    }.disabled(playback.state == .preparing)
+                    Button("Мои моменты", systemImage: "bookmark.square") { sheet = .moments }
+                }
                 Button("Настройки воспроизведения", systemImage: "slider.horizontal.3") { sheet = .settings }
                 if let song = playback.track, !song.creditedArtists.isEmpty {
                     Button(song.creditedArtists.count > 1 ? "Исполнители" : "Исполнитель", systemImage: "person.2") { openArtists(song) }
@@ -212,24 +237,6 @@ private struct PlayerScrubber: View {
             if direction == .increment { playback.seek(to: playback.position + 5) }
             else if direction == .decrement { playback.seek(to: playback.position - 5) }
         }
-    }
-}
-
-struct QueueScreen: View {
-    @EnvironmentObject private var playback: PlaybackService
-    var body: some View {
-        List {
-            ForEach(Array(playback.queue.tracks.enumerated()), id: \.offset) { index, song in
-                Button { playback.select(index) } label: {
-                    HStack(spacing: 12) {
-                        ArtworkView(url: song.artworkURL, seed: song.id.value, radius: 10).frame(width: 48, height: 48)
-                        VStack(alignment: .leading, spacing: 5) { Text(song.title).font(.headline); Text(song.artistName).font(.subheadline).foregroundStyle(.secondary) }
-                        Spacer()
-                        if index == playback.queue.index { Image(systemName: "waveform").foregroundStyle(.white) }
-                    }.padding(.vertical, 4)
-                }.buttonStyle(.plain)
-            }
-        }.navigationTitle("Очередь").scrollContentBackground(.hidden).background(.black)
     }
 }
 

@@ -1,16 +1,5 @@
 import Foundation
 
-struct WavePreferences: Codable, Equatable {
-    var genres: Set<String> = []
-    var settings: [String: String] = [:]
-    var seeds: [String] { ["user:onyourwave"] + genres.sorted() + settings.keys.sorted().compactMap { settings[$0] } }
-    static func load() -> Self {
-        guard let data = UserDefaults.standard.data(forKey: "wavePreferences"), let result = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
-        return result
-    }
-    func save() { if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: "wavePreferences") } }
-}
-
 struct WaveStation: Decodable, Identifiable {
     let name: String
     let id: Identifier?
@@ -37,4 +26,13 @@ struct WaveSettingsPayload: Decodable {
 struct WaveCatalog {
     var settings: WaveSettingsPayload?
     var genres: [WaveStation] = []
+    var genresLoaded = false
+
+    func valid(_ preferences: WavePreferences) -> WavePreferences {
+        let knownGenres = genresLoaded ? Set(genres.compactMap(\.seed)) : nil
+        let knownSettings = settings?.settingRestrictions?.mapValues { restriction in
+            Set((restriction.possibleValues ?? []).compactMap { $0.unspecified == true ? nil : $0.serializedSeed })
+        }
+        return preferences.restricted(availableGenres: knownGenres, availableSettings: knownSettings)
+    }
 }

@@ -8,91 +8,248 @@ struct HomeScreen: View {
     @AppStorage("waveShakeEnabled") private var shakeEnabled = false
     @StateObject private var shake = ShakeMonitor()
     @State private var waveSettingsPresented = false
+    @State private var waveRecipesPresented = false
+    @State private var homeLayoutPresented = false
+    @State private var loginAfterWaveSheet = false
     @State private var waveBurst = 0
+
     var body: some View {
         TrackingScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                HStack {
-                    VolnaMark().frame(width: 32, height: 34)
-                    Spacer()
-                    if model.isDemo { Text("ДЕМО").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary) }
-                }.padding(.top, 14)
-                waveHero
-                if model.account == nil, !model.isDemo {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Твоя музыка. Твой ритм.").font(.title3.bold())
-                        Text("Войди в Яндекс, чтобы увидеть любимое. Поиск можно открыть и без входа.").font(.subheadline).foregroundStyle(.secondary)
-                        Button("Войти через Яндекс") { model.loginPresented = true }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
-                        Button("Посмотреть интерфейс") { model.enterDemo() }.font(.subheadline).foregroundStyle(.secondary)
-                    }.padding(22).glassSurface(radius: 25)
+                header
+                if model.account == nil, !model.isDemo, !preferences.homeLayout.visible.contains(.wave) { loginCard }
+                ForEach(preferences.homeLayout.visible) { section in
+                    sectionContent(section)
                 }
-                if !model.recent.isEmpty {
-                    VStack(alignment: .leading, spacing: 15) {
-                        Text("Недавнее").font(.title2.bold())
-                        ForEach(Array(model.recent.prefix(4).enumerated()), id: \.offset) { index, track in
-                            TrackRow(track: track) { model.play(model.recent, at: index) }
-                        }
-                    }
+                if !hasHomeContent {
+                    StatusCard(title: "Главная пока пустая", icon: "rectangle.3.group", detail: "Когда появятся данные, они отобразятся здесь. Разделы можно вернуть в конструкторе.")
                 }
-                ForEach(model.recommendations) { section in
-                    RecommendationShelf(section: section)
+                if model.isDemo {
+                    Text("Демонстрационные композиции и короткий синтезированный звук. Для своей музыки войди в Яндекс.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                if model.recommendationsLoading { ProgressView("Загружаем рекомендации…").frame(maxWidth: .infinity) }
-                if let error = model.recommendationsError {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Рекомендации пока не загрузились").font(.headline)
-                        Text(error).font(.footnote).foregroundStyle(.secondary)
-                        Button("Повторить") { Task { await model.loadRecommendations() } }
-                    }
-                }
-                if !model.likedTracks.isEmpty {
-                    VStack(alignment: .leading, spacing: 16) {
-                        HStack {
-                            Text("На повторе").font(.title2.bold())
-                            Spacer()
-                            NavigationLink(value: MusicRoute.likes) { Image(systemName: "chevron.right").foregroundStyle(.secondary) }
-                        }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 15) {
-                                ForEach(Array(model.likedTracks.prefix(8).enumerated()), id: \.offset) { index, track in
-                                    Button { model.play(model.likedTracks, at: index) } label: {
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            ArtworkView(url: track.artworkURL, seed: track.id.value).frame(width: 155, height: 155)
-                                            Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                            Text(track.artistName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                        }.frame(width: 155, alignment: .leading)
-                                    }.buttonStyle(.plain)
-                                }
-                            }
-                        }.fullWidthCarousel()
-                    }
-                }
-                if model.libraryLoading { ProgressView().frame(maxWidth: .infinity) }
-                if let error = model.libraryError {
-                    Text(error).font(.subheadline).foregroundStyle(.secondary)
-                    Button("Повторить загрузку") { Task { await model.loadLibrary() } }
-                }
-                if model.isDemo { Text("Демонстрационные композиции и короткий синтезированный звук. Для своей музыки войди в Яндекс.").font(.caption).foregroundStyle(.secondary) }
             }.pagePadding().padding(.bottom, 25)
         }.refreshable {
             async let library: Void = model.loadLibrary()
-            async let home: Void = model.loadRecommendations()
+            async let home: Void = loadVisibleRecommendations()
             _ = await (library, home)
         }
-        .task(id: model.isDemo ? "demo" : model.account?.account.uid.value ?? "anonymous") { await model.loadRecommendations() }
-        .sheet(isPresented: $waveSettingsPresented) {
-            WaveSettingsScreen().presentationDragIndicator(.visible).presentationCornerRadius(30)
+        .task(id: recommendationTaskID) { await loadVisibleRecommendations() }
+        .sheet(isPresented: $waveSettingsPresented, onDismiss: finishWaveSheet) {
+            WaveSettingsScreen(onRequiresLogin: {
+                loginAfterWaveSheet = true
+                waveSettingsPresented = false
+            }).presentationDragIndicator(.visible).presentationCornerRadius(30)
+        }
+        .sheet(isPresented: $waveRecipesPresented, onDismiss: finishWaveSheet) {
+            NavigationStack {
+                WaveRecipesScreen(onRequiresLogin: {
+                    loginAfterWaveSheet = true
+                    waveRecipesPresented = false
+                })
+            }.presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $homeLayoutPresented) {
+            NavigationStack {
+                HomeLayoutScreen().toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Готово") { homeLayoutPresented = false } }
+                }
+            }.presentationDragIndicator(.visible)
         }
         .onAppear { updateMotion() }
         .onDisappear { shake.stop() }
         .onChange(of: scenePhase) { _, _ in updateMotion() }
         .onChange(of: shakeEnabled) { _, _ in updateMotion() }
         .onChange(of: waveSettingsPresented) { _, _ in updateMotion() }
+        .onChange(of: waveRecipesPresented) { _, _ in updateMotion() }
+        .onChange(of: homeLayoutPresented) { _, _ in updateMotion() }
+        .onChange(of: preferences.homeLayout) { _, _ in updateMotion() }
         .onChange(of: model.playerPresented) { _, _ in updateMotion() }
         .onChange(of: model.loginPresented) { _, _ in updateMotion() }
         .onReceive(shake.events) { _ in remixWave() }
         .navigationBarTitleDisplayMode(.inline)
     }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            VolnaMark().frame(width: 32, height: 34)
+            Spacer()
+            if model.isDemo { Text("ДЕМО").font(.caption2.weight(.bold)).foregroundStyle(.secondary) }
+            Button { homeLayoutPresented = true } label: {
+                Label("Конструктор", systemImage: "square.grid.2x2")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 12).frame(minHeight: 44).glassSurface(radius: 21)
+            }.buttonStyle(.plain)
+                .accessibilityLabel("Конструктор главной").accessibilityIdentifier("open-home-layout")
+        }.padding(.top, 14)
+    }
+
+    @ViewBuilder private func sectionContent(_ section: HomeSection) -> some View {
+        switch section {
+        case .wave:
+            waveHero
+            if model.account == nil, !model.isDemo { loginCard }
+        case .recipes:
+            recipes
+        case .recent:
+            if !model.recent.isEmpty { recent }
+        case .recommendations:
+            recommendations
+        case .likes:
+            likes
+        }
+    }
+
+    private var loginCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Твоя музыка. Твой ритм.").font(.title3.bold())
+            Text("Войди в Яндекс, чтобы увидеть любимое. Поиск можно открыть и без входа.").font(.subheadline).foregroundStyle(.secondary)
+            Button("Войти через Яндекс") { model.loginPresented = true }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+            Button("Посмотреть интерфейс") { model.enterDemo() }.font(.subheadline).foregroundStyle(.secondary)
+        }.padding(22).glassSurface(radius: 25)
+    }
+
+    private var recipes: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("Мои волны").font(.title2.bold())
+                Spacer()
+                Button { waveRecipesPresented = true } label: {
+                    Label(model.waveRecipes.isEmpty ? "Настроить" : "Все", systemImage: "chevron.right")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(preferences.accent)
+                        .frame(minHeight: 44)
+                }.buttonStyle(.plain)
+                    .accessibilityLabel("Открыть Мои волны").accessibilityIdentifier("open-wave-recipes")
+            }
+            if model.waveRecipes.isEmpty {
+                Button { waveRecipesPresented = true } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "square.stack").font(.title3).foregroundStyle(preferences.accent)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Сохрани свой вайб").font(.headline)
+                            Text("Жанры и фильтры, которые можно включить одним тапом.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }.padding(15).frame(maxWidth: .infinity, alignment: .leading).glassSurface(radius: 23)
+                }.buttonStyle(.plain)
+            } else {
+                ForEach(Array(model.waveRecipes.prefix(3))) { recipe in
+                    quickRecipe(recipe)
+                }
+            }
+        }
+    }
+
+    private func quickRecipe(_ recipe: WaveRecipe) -> some View {
+        let selected = model.waveCatalog.valid(recipe.preferences) == model.wavePreferences
+        return HStack(spacing: 6) {
+            Button {
+                model.useWaveRecipe(recipe)
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "waveform")
+                        .foregroundStyle(preferences.accent).frame(width: 26)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(recipe.name).font(.headline)
+                        Text(selected ? "Фильтры выбраны" : recipe.detail).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }.frame(minHeight: 56).padding(.leading, 14).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .accessibilityLabel("Применить \(recipe.name)")
+                .accessibilityAddTraits(selected ? [.isSelected] : [])
+            Button {
+                model.useWaveRecipe(recipe, start: true)
+            } label: {
+                Image(systemName: "play.fill").font(.subheadline.weight(.semibold)).foregroundStyle(preferences.accent)
+                    .frame(width: 46, height: 50).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Запустить \(recipe.name)").padding(.trailing, 5)
+        }.glassSurface(radius: 21)
+    }
+
+    private var recent: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            Text("Недавнее").font(.title2.bold())
+            ForEach(Array(model.recent.prefix(4).enumerated()), id: \.offset) { index, track in
+                TrackRow(track: track) { model.play(model.recent, at: index) }
+            }
+        }
+    }
+
+    private var recommendations: some View {
+        VStack(alignment: .leading, spacing: 30) {
+            ForEach(model.recommendations) { section in RecommendationShelf(section: section) }
+            if model.recommendationsLoading { ProgressView("Загружаем рекомендации…").frame(maxWidth: .infinity) }
+            if let error = model.recommendationsError {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Рекомендации пока не загрузились").font(.headline)
+                    Text(error).font(.footnote).foregroundStyle(.secondary)
+                    Button("Повторить") { Task { await model.loadRecommendations() } }
+                }
+            }
+        }
+    }
+
+    private var likes: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if !model.likedTracks.isEmpty {
+                HStack {
+                    Text("На повторе").font(.title2.bold())
+                    Spacer()
+                    NavigationLink(value: MusicRoute.likes) { Image(systemName: "chevron.right").foregroundStyle(.secondary) }
+                        .accessibilityLabel("Все понравившиеся треки")
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 15) {
+                        ForEach(Array(model.likedTracks.prefix(8).enumerated()), id: \.offset) { index, track in
+                            Button { model.play(model.likedTracks, at: index) } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    ArtworkView(url: track.artworkURL, seed: track.id.value).frame(width: 155, height: 155)
+                                    Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                    Text(track.artistName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }.frame(width: 155, alignment: .leading)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }.fullWidthCarousel()
+            }
+            if model.libraryLoading { ProgressView().frame(maxWidth: .infinity) }
+            if let error = model.libraryError {
+                Text(error).font(.subheadline).foregroundStyle(.secondary)
+                Button("Повторить загрузку") { Task { await model.loadLibrary() } }
+            }
+        }
+    }
+
+    private var hasHomeContent: Bool {
+        if model.account == nil, !model.isDemo { return true }
+        return preferences.homeLayout.visible.contains { section in
+            switch section {
+            case .wave, .recipes: return true
+            case .recent: return !model.recent.isEmpty
+            case .recommendations: return !model.recommendations.isEmpty || model.recommendationsLoading || model.recommendationsError != nil
+            case .likes: return !model.likedTracks.isEmpty || model.libraryLoading || model.libraryError != nil
+            }
+        }
+    }
+
+    private var recommendationTaskID: String {
+        guard preferences.homeLayout.visible.contains(.recommendations) else { return "hidden" }
+        return model.isDemo ? "demo" : model.account?.account.uid.value ?? "anonymous"
+    }
+
+    private func loadVisibleRecommendations() async {
+        if preferences.homeLayout.visible.contains(.recommendations) { await model.loadRecommendations() }
+    }
+
+    private func finishWaveSheet() {
+        guard loginAfterWaveSheet else { return }
+        loginAfterWaveSheet = false
+        if model.account == nil, !model.isDemo { model.loginPresented = true }
+    }
+
+
     private var waveHero: some View {
                 VStack(alignment: .leading, spacing: 8) {
                     DotWave(active: playback.isWave && playback.isPlaying, burst: waveBurst).frame(height: 250)
@@ -136,7 +293,7 @@ struct HomeScreen: View {
     }
     private var waveControlActive: Bool { playback.isWave || (model.isDemo && playback.track != nil) }
     private func updateMotion() {
-        if shakeEnabled, scenePhase == .active, !waveSettingsPresented, !model.playerPresented, !model.loginPresented { shake.start() }
+        if shakeEnabled, scenePhase == .active, preferences.homeLayout.visible.contains(.wave), !waveSettingsPresented, !waveRecipesPresented, !homeLayoutPresented, !model.playerPresented, !model.loginPresented { shake.start() }
         else { shake.stop() }
     }
 }
@@ -340,6 +497,19 @@ struct LibraryScreen: View {
                             Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary)
                         }.padding(20).glassSurface(radius: 25)
                     }.buttonStyle(.plain)
+                    NavigationLink {
+                        MomentsScreen()
+                    } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "bookmark").font(.system(size: 24)).frame(width: 42)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Моменты").font(.headline)
+                                Text("Метки любимых фрагментов").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                        }.padding(.horizontal, 18).padding(.vertical, 15).glassSurface(radius: 22)
+                    }.buttonStyle(.plain).accessibilityIdentifier("library-moments")
                     if model.libraryLoading { ProgressView().frame(maxWidth: .infinity) }
                     if let error = model.libraryError {
                         VStack(alignment: .leading, spacing: 10) {

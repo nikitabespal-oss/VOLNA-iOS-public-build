@@ -18,7 +18,9 @@ import Combine
     @Published var recommendations: [RecommendationSection] = []
     @Published var recommendationsLoading = false
     @Published var recommendationsError: String?
-    @Published var wavePreferences = WavePreferences.load()
+    @Published private(set) var wavePreferences: WavePreferences
+    @Published private(set) var waveRecipeBook: WaveRecipeBook
+    private let waveDefaults: UserDefaults
     @Published var waveCatalog = WaveCatalog()
     @Published var waveOptionsLoading = false
     @Published var waveOptionsError: String?
@@ -51,7 +53,10 @@ import Combine
     private var preferencesObservation: AnyCancellable?
     private var lyricsTrack: MusicID?
 
-    init(api providedAPI: YandexAPI? = nil, preferences providedPreferences: AppPreferences? = nil) {
+    init(api providedAPI: YandexAPI? = nil, preferences providedPreferences: AppPreferences? = nil, waveDefaults: UserDefaults = .standard) {
+        self.waveDefaults = waveDefaults
+        wavePreferences = WavePreferences.load(defaults: waveDefaults)
+        waveRecipeBook = WaveRecipeBook.load(defaults: waveDefaults)
         let api = providedAPI ?? YandexAPI()
         let preferences = providedPreferences ?? AppPreferences()
         self.api = api; self.preferences = preferences
@@ -74,6 +79,7 @@ import Combine
             guard expected == sessionVersion else { return }
             account = status
             lyricsStore.setScope(status.account.uid.value)
+            playback.setLocalScope("account:\(status.account.uid.value)")
             await loadLibrary()
         } catch { message = error.localizedDescription }
     }
@@ -115,6 +121,7 @@ import Combine
         loginTask = nil; loginBusy = false
         sessionVersion = UUID(); account = status; loginPresented = false; deviceCode = nil
         lyricsStore.setScope(status.account.uid.value)
+        playback.setLocalScope("account:\(status.account.uid.value)")
         await loadLibrary()
     }
     func loadLibrary() async {
@@ -218,8 +225,27 @@ import Combine
         playback.activateWave(seeds: wavePreferences.seeds)
     }
     func applyWavePreferences(_ preferences: WavePreferences) {
-        wavePreferences = preferences; preferences.save()
-        if account != nil || isDemo { startWave() }
+        wavePreferences = waveCatalog.valid(preferences)
+        wavePreferences.save(defaults: waveDefaults)
+    }
+    var waveRecipes: [WaveRecipe] { waveRecipeBook.recipes }
+    @discardableResult func saveWaveRecipe(_ name: String, preferences: WavePreferences) -> Bool {
+        guard waveRecipeBook.add(name, preferences: waveCatalog.valid(preferences)) else { return false }
+        waveRecipeBook.save(defaults: waveDefaults)
+        return true
+    }
+    @discardableResult func renameWaveRecipe(_ id: UUID, to name: String) -> Bool {
+        guard waveRecipeBook.rename(id, to: name) else { return false }
+        waveRecipeBook.save(defaults: waveDefaults)
+        return true
+    }
+    func removeWaveRecipe(_ id: UUID) {
+        waveRecipeBook.remove(id)
+        waveRecipeBook.save(defaults: waveDefaults)
+    }
+    func useWaveRecipe(_ recipe: WaveRecipe, start: Bool = false) {
+        applyWavePreferences(recipe.preferences)
+        if start { startWave() }
     }
     func loadWaveOptions() async {
         guard !waveOptionsLoading else { return }
@@ -236,7 +262,7 @@ import Combine
         do {
             let values = try await genres
             guard expected == sessionVersion else { return }
-            waveCatalog.genres = values
+            waveCatalog.genres = values; waveCatalog.genresLoaded = true
         } catch { if expected == sessionVersion { waveOptionsError = error.localizedDescription } }
     }
     func loadRecommendations() async {
@@ -301,6 +327,7 @@ import Combine
     func signOut() {
         let wasDemo = isDemo
         cancelLogin(); cancelSessionWork(); sessionVersion = UUID(); playback.stop(); lyricsStore.setScope("anonymous")
+        playback.setLocalScope(nil)
         account = nil; likedTracks = []; playlists = []; likedIDs = []; recent = []
         resetRecommendations()
         likeReferences = []; loadedLikeReferences = 0; hasMoreLikes = false
@@ -317,6 +344,7 @@ import Combine
         libraryError = nil; lyrics = nil; lyricsError = nil; message = nil
         playerPresented = false; lyricsPresented = false
         isDemo = true; loginPresented = false
+        playback.setLocalScope("demo", restore: false)
         likedTracks = Demo.tracks; likedIDs = Set(Demo.tracks.map(\.id.value)); recent = Demo.tracks
     }
     func rememberSearch(_ query: String) {

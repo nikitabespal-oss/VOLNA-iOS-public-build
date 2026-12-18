@@ -66,6 +66,16 @@ public struct Track: Codable, Identifiable, Hashable, Sendable {
         albums = nil; durationMs = duration * 1000
         self.coverUri = coverUri; contentWarning = nil; available = true
     }
+
+    /// Only catalog references and display text. A restored track always resolves a fresh
+    /// stream through the signed-in account; URLs, album volumes and tokens are never stored.
+    public init(localReference track: Track) {
+        id = track.id; title = String(track.title.prefix(200))
+        artists = track.creditedArtists.prefix(12).map { Artist(id: $0.id.value, name: String($0.name.prefix(120))) }
+        albums = (track.albums?.first).map { [Album(id: $0.id, title: String($0.title.prefix(200)), coverUri: nil, artists: nil, year: $0.year, type: nil, volumes: nil)] }
+        durationMs = track.durationMs.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        coverUri = nil; contentWarning = track.contentWarning; available = track.available
+    }
 }
 
 public struct Playlist: Codable, Identifiable, Sendable {

@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import UIKit
 
 enum MusicLayout { static let pageInset: CGFloat = 16 }
 
@@ -135,6 +136,12 @@ struct TrackRow: View {
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("track-row-\(track.id.value)")
             Menu {
+                if playback.canUseLocalFeatures && !playback.isWave {
+                    Button("Играть следующим", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                        playback.playNext(track)
+                        if preferences.settings.haptics { UISelectionFeedbackGenerator().selectionChanged() }
+                    }
+                }
                 Button(model.likedIDs.contains(track.id.value) ? "Убрать из любимых" : "Мне нравится", systemImage: "heart") { Task { await model.toggleLike(track) } }
                 if track.creditedArtists.count > 1 {
                     Menu("Исполнители", systemImage: "person.2") {
