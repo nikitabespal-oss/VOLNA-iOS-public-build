@@ -114,6 +114,98 @@ final class StubURLProtocol: URLProtocol {
         XCTAssertEqual(batch.radioSessionId, "session-1")
         XCTAssertEqual(batch.tracks.map(\.id.value), ["101"])
     }
+
+    func testCompatibleStreamRequestsDifferentAuthorizedCodecWithoutChangingPreference() async throws {
+        let api = api(json: "{}", credentials: AuthTokens(accessToken: "fixture-token", refreshToken: nil, expiresAt: nil))
+        api.audioQuality = .high
+        var requests: [(String, String)] = []
+        StubURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/get-file-info")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "OAuth fixture-token")
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let codecs = query.first(where: { $0.name == "codecs" })?.value ?? ""
+            let quality = query.first(where: { $0.name == "quality" })?.value ?? ""
+            XCTAssertEqual(query.first(where: { $0.name == "transports" })?.value, "raw")
+            XCTAssertEqual(query.first(where: { $0.name == "trackId" })?.value, "101")
+            requests.append((codecs, quality))
+            if codecs == "aac-mp4,aac,mp3" {
+                return (200, Data(#"{"result":{"downloadInfo":{"trackId":"101","codec":"aac-mp4","transport":"raw","url":"https://fixture.yandex.net/first?sig=one"}}}"#.utf8))
+            }
+            return (200, Data(#"{"result":{"downloadInfo":{"trackId":"101","codec":"mp3","transport":"raw","url":"https://fixture.yandex.net/other?sig=two"}}}"#.utf8))
+        }
+        let track = Track(id: "101", title: "Тест", artist: "Тест")
+        let first = try await api.stream(for: track)
+        let original = try XCTUnwrap(first.identity)
+        let second = try await api.compatibleStream(for: track, excluding: original)
+        XCTAssertEqual(second.identity?.format, .mp3)
+        XCTAssertTrue(second.identity?.isAlternative(to: original) == true)
+        XCTAssertEqual(requests.map { $0.0 }, ["aac-mp4,aac,mp3", "mp3,aac"])
+        XCTAssertEqual(requests.map { $0.1 }, ["hq", "nq"])
+        XCTAssertEqual(api.audioQuality, .high)
+    }
+
+    func testCompatibleCatalogPrefersDifferentFullRenditionOverDuplicateOrPreview() async throws {
+        let api = api(json: "{}", credentials: AuthTokens(accessToken: "fixture-token", refreshToken: nil, expiresAt: nil))
+        StubURLProtocol.handler = { request in
+            if request.url?.path == "/tracks/101/download-info" {
+                return (200, Data(#"{"result":[{"codec":"mp3","bitrateInKbps":320,"direct":true,"downloadInfoUrl":"https://fixture.yandex.net/first?sig=c"},{"codec":"mp3","bitrateInKbps":256,"direct":true,"preview":true,"downloadInfoUrl":"https://fixture.yandex.net/preview"},{"codec":"aac","bitrateInKbps":192,"direct":true,"preview":false,"downloadInfoUrl":"https://fixture.yandex.net/alternate"}]}"#.utf8))
+            }
+            let asksAll = request.url?.absoluteString.contains("aac-mp4") == true
+            let codec = asksAll ? "aac-mp4" : "mp3"
+            let sig = asksAll ? "a" : "b"
+            let json = "{\"result\":{\"downloadInfo\":{\"trackId\":\"101\",\"codec\":\"\(codec)\",\"transport\":\"raw\",\"url\":\"https://fixture.yandex.net/first?sig=\(sig)\"}}}"
+            return (200, Data(json.utf8))
+        }
+        let track = Track(id: "101", title: "Тест", artist: "Тест")
+        let first = try await api.stream(for: track)
+        let original = try XCTUnwrap(first.identity)
+        let next = try await api.compatibleStream(for: track, excluding: original)
+        XCTAssertEqual(next.url.path, "/alternate")
+        XCTAssertEqual(next.identity?.format, .aac)
+        XCTAssertFalse(next.preview)
+    }
+
+    func testCompatibleAccessDenialDoesNotTryAnotherEndpoint() async throws {
+        let api = api(json: "{}", credentials: AuthTokens(accessToken: "fixture-token", refreshToken: nil, expiresAt: nil))
+        var requests: [String] = []
+        StubURLProtocol.handler = { request in requests.append(request.url?.path ?? ""); return (403, Data("{}".utf8)) }
+        let failed = PlaybackStreamIdentity(format: .aacMP4, transport: .direct, fingerprint: "source-a")
+        do {
+            _ = try await api.compatibleStream(for: Track(id: "101", title: "Тест", artist: "Тест"), excluding: failed)
+            XCTFail("No substitute after access denial")
+        } catch MusicError.forbidden {} catch { XCTFail("Unexpected error: \(error)") }
+        XCTAssertEqual(requests, ["/get-file-info"])
+    }
+
+    func testInitialAccessDenialDoesNotTryAnotherTransportOrEndpoint() async throws {
+        for status in [403, 451] {
+            let api = api(json: "{}", credentials: AuthTokens(accessToken: "fixture-token", refreshToken: nil, expiresAt: nil))
+            api.audioQuality = .high
+            var requests: [String] = []
+            StubURLProtocol.handler = { request in requests.append(request.url?.path ?? ""); return (status, Data("{}".utf8)) }
+            do {
+                _ = try await api.stream(for: Track(id: "101", title: "Тест", artist: "Тест"))
+                XCTFail("No substitute after initial access denial")
+            } catch MusicError.forbidden {} catch { XCTFail("Unexpected error: \(error)") }
+            XCTAssertEqual(requests, ["/get-file-info"])
+        }
+    }
+
+    func testStandardInitialRequestPrefersMP3ButHonorsProviderSelectedAAC() async throws {
+        let api = api(json: "{}", credentials: AuthTokens(accessToken: "fixture-token", refreshToken: nil, expiresAt: nil))
+        var requests = 0
+        StubURLProtocol.handler = { request in
+            requests += 1
+            XCTAssertEqual(request.url?.path, "/get-file-info")
+            let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            XCTAssertEqual(query.first(where: { $0.name == "codecs" })?.value, "mp3,aac-mp4,aac")
+            XCTAssertEqual(query.first(where: { $0.name == "quality" })?.value, "nq")
+            return (200, Data(#"{"result":{"downloadInfo":{"trackId":"101","codec":"aac-mp4","transport":"raw","url":"https://fixture.yandex.net/provider-asset"}}}"#.utf8))
+        }
+        let chosen = try await api.stream(for: Track(id: "101", title: "Тест", artist: "Тест"))
+        XCTAssertEqual(chosen.identity?.format, .aacMP4)
+        XCTAssertEqual(requests, 1)
+    }
     func testWaveRefillAndFeedbackContracts() async throws {
         let api = api(json: "{}")
         StubURLProtocol.handler = { request in

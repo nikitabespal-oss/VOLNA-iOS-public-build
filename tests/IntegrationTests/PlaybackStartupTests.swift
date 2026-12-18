@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 import XCTest
 @testable import Volna
 
@@ -121,5 +122,96 @@ private final class FakePlaybackWave: URLProtocol {
         XCTAssertEqual(requests, [fixture.id, next.id])
         XCTAssertEqual(player.track?.id, next.id)
         XCTAssertEqual(player.errorMessage, "Яндекс не предоставил этому аккаунту доступ к записи.")
+    }
+
+    func testSyntheticDecoderFailureSwitchesOnceToDifferentAuthorizedStreamOnSameTrack() async throws {
+        let wave = try XCTUnwrap(Bundle.main.url(forResource: "volna-demo", withExtension: "wav"))
+        let failed = PlaybackStreamIdentity(format: .aacMP4, transport: .direct, fingerprint: "asset-a")
+        let alternate = PlaybackStreamIdentity(format: .mp3, transport: .catalog, fingerprint: "asset-b")
+        var first: [MusicID] = [], second: [MusicID] = []
+        let player = PlaybackService(api: YandexAPI(), streamProvider: { song in
+            first.append(song.id)
+            return StreamDescriptor(url: wave, preview: false, bitrate: 192, identity: failed)
+        }, compatibleProvider: { song, rejecting in
+            second.append(song.id)
+            XCTAssertEqual(rejecting, failed)
+            return StreamDescriptor(url: wave, preview: false, bitrate: 128, identity: alternate)
+        }, inspectReadyStream: { identity in
+            guard identity == failed else { return nil }
+            return NSError(domain: AVFoundationErrorDomain, code: AVError.Code.decodeFailed.rawValue, userInfo: nil)
+        })
+        defer { player.stop() }
+        player.play([fixture])
+        try await waitUntil { player.state == .playing }
+        XCTAssertEqual(first, [fixture.id]); XCTAssertEqual(second, [fixture.id])
+        XCTAssertEqual(player.queue.index, 0)
+        XCTAssertNil(player.playbackDiagnostic)
+    }
+
+    func testDuplicateAlternateIsNotInstalledAndDiagnosticHasNoSignedURL() async throws {
+        let wave = try XCTUnwrap(Bundle.main.url(forResource: "volna-demo", withExtension: "wav"))
+        let failed = PlaybackStreamIdentity(format: .aacMP4, transport: .direct, fingerprint: "asset-a")
+        var alternates = 0
+        let player = PlaybackService(api: YandexAPI(), streamProvider: { _ in
+            StreamDescriptor(url: wave, preview: false, bitrate: 192, identity: failed)
+        }, compatibleProvider: { _, _ in
+            alternates += 1
+            let url = try XCTUnwrap(URL(string: "https://static.example.invalid/broken?token=signed-secret"))
+            let duplicate = PlaybackStreamIdentity(format: .mp3, transport: .catalog, fingerprint: "asset-a")
+            return StreamDescriptor(url: url, preview: false, bitrate: 128, identity: duplicate)
+        }, inspectReadyStream: { _ in
+            NSError(domain: AVFoundationErrorDomain, code: AVError.Code.fileFormatNotRecognized.rawValue,
+                    userInfo: [NSLocalizedDescriptionKey: "https://static.example.invalid?token=signed-secret"])
+        })
+        defer { player.stop() }
+        player.play([fixture])
+        try await waitUntil { player.state == .failed }
+        XCTAssertEqual(alternates, 1)
+        XCTAssertEqual(player.track?.id, fixture.id)
+        XCTAssertFalse(player.offersImmediateRetry)
+        let info = try XCTUnwrap(player.playbackDiagnostic)
+        XCTAssertTrue(info.contains("stage=compatible-resolver"))
+        XCTAssertTrue(info.contains("initial-format=aac-mp4"))
+        XCTAssertTrue(info.contains("initial-code=AV:"))
+        XCTAssertFalse(info.contains("https://"))
+        XCTAssertFalse(info.contains("secret"))
+    }
+
+    func testInvalidResolverMetadataDoesNotPretendToBeDecoderFailureOrRequestAlternate() async throws {
+        var alternates = 0
+        let player = PlaybackService(api: YandexAPI(), streamProvider: { _ in throw MusicError.invalidResponse }, compatibleProvider: { _, _ in
+            alternates += 1
+            throw MusicError.noCompatibleStream
+        })
+        defer { player.stop() }
+        player.play([fixture])
+        try await waitUntil { player.state == .failed }
+        XCTAssertEqual(alternates, 0)
+        XCTAssertTrue(player.playbackDiagnostic?.contains("stage=resolver | reason=invalidDescriptor") == true)
+    }
+
+    func testUnrecognizedAACAndForbiddenAlternateExplainBothWithoutAnotherRequest() async throws {
+        let wave = try XCTUnwrap(Bundle.main.url(forResource: "volna-demo", withExtension: "wav"))
+        let first = PlaybackStreamIdentity(format: .aacMP4, transport: .direct, fingerprint: "asset-a")
+        var normalRequests = 0, compatibleRequests = 0
+        let player = PlaybackService(api: YandexAPI(), streamProvider: { _ in
+            normalRequests += 1
+            return StreamDescriptor(url: wave, preview: false, bitrate: 192, identity: first)
+        }, compatibleProvider: { _, failed in
+            compatibleRequests += 1
+            XCTAssertEqual(failed.format, .aacMP4)
+            throw MusicError.forbidden
+        }, inspectReadyStream: { _ in
+            NSError(domain: AVFoundationErrorDomain, code: AVError.Code.fileFormatNotRecognized.rawValue, userInfo: nil)
+        })
+        defer { player.stop() }
+        player.play([fixture])
+        try await waitUntil { player.state == .failed }
+        XCTAssertEqual(normalRequests, 1); XCTAssertEqual(compatibleRequests, 1)
+        XCTAssertEqual(player.track?.id, fixture.id)
+        XCTAssertFalse(player.offersImmediateRetry)
+        XCTAssertEqual(player.errorMessage, "iPhone не прочитал первый формат. Яндекс не разрешил другой вариант записи.")
+        XCTAssertTrue(player.playbackDiagnostic?.contains("stage=compatible-resolver | reason=forbidden") == true)
+        XCTAssertTrue(player.playbackDiagnostic?.contains("initial-format=aac-mp4 | initial-code=AV:") == true)
     }
 }

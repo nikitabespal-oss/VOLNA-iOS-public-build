@@ -2,12 +2,13 @@ import Foundation
 import CryptoKit
 
 enum MusicError: LocalizedError {
-    case unauthorized, forbidden, unavailable, noLyrics, invalidResponse, rateLimited, http(Int), auth(String)
+    case unauthorized, forbidden, unavailable, noCompatibleStream, noLyrics, invalidResponse, rateLimited, http(Int), auth(String)
     var errorDescription: String? {
         switch self {
         case .unauthorized: return "Войди в Яндекс, чтобы продолжить. Сессия могла завершиться."
         case .forbidden: return "Яндекс не предоставил доступ к этому материалу для текущего аккаунта."
         case .unavailable: return "У этого трека нет доступного для воспроизведения потока."
+        case .noCompatibleStream: return "Яндекс не предложил другой совместимый формат."
         case .noLyrics: return "У этого трека пока нет доступного текста."
         case .invalidResponse: return "Яндекс вернул ответ в неподдерживаемом формате."
         case .rateLimited: return "Слишком много запросов. Попробуй немного позже."
@@ -23,8 +24,10 @@ struct AccountStatus: Decodable {
 }
 struct StreamDescriptor {
     let url: URL; let preview: Bool; let bitrate: Int; let temporary: Bool
-    init(url: URL, preview: Bool, bitrate: Int, temporary: Bool = false) {
+    let identity: PlaybackStreamIdentity?
+    init(url: URL, preview: Bool, bitrate: Int, temporary: Bool = false, identity: PlaybackStreamIdentity? = nil) {
         self.url = url; self.preview = preview; self.bitrate = bitrate; self.temporary = temporary
+        self.identity = identity
     }
 }
 private struct APIEnvelope<V: Decodable>: Decodable { let result: V }
@@ -235,32 +238,72 @@ struct ArtistPage: Decodable {
     func stream(for track: Track) async throws -> StreamDescriptor {
         if signedIn {
             let qualities = audioQuality == .high ? ["hq", "nq"] : ["nq"]
+            let formats = audioQuality == .high ? PlaybackAudioFormat.allCases : PlaybackAudioFormat.initialRequestOrder
             for quality in qualities {
                 for transport in ["raw", "encraw"] {
                     try Task.checkCancellation()
-                    do { return try await fileStream(for: track, transport: transport, quality: quality) }
+                    do { return try await fileStream(for: track, transport: transport, quality: quality, formats: formats) }
                     catch is CancellationError { throw CancellationError() }
                     catch MusicError.rateLimited { throw MusicError.rateLimited }
                     catch MusicError.unauthorized { throw MusicError.unauthorized }
+                    catch MusicError.forbidden { throw MusicError.forbidden }
                     catch let error as URLError where error.code == .notConnectedToInternet { throw error }
                     catch { try Task.checkCancellation() /* Other authorized transport/quality may be available. */ }
                 }
             }
         }
         try Task.checkCancellation()
-        struct Variant: Decodable {
-            let codec: String; let bitrateInKbps: Int?; let preview: Bool?
-            let downloadInfoUrl: String; let direct: Bool?
+        return try await catalogStream(for: track)
+    }
+
+    /// Ask only for an alternate native codec on the existing authorized raw transport. If
+    /// none is available, consult the existing catalog list once, preserving its preview flags.
+    func compatibleStream(for track: Track, excluding failed: PlaybackStreamIdentity) async throws -> StreamDescriptor {
+        try Task.checkCancellation()
+        if signedIn {
+            do {
+                return try await fileStream(for: track, transport: "raw", quality: "nq", formats: failed.format.alternatives, excluding: failed)
+            } catch MusicError.unavailable {} catch MusicError.noCompatibleStream {} catch MusicError.http(404) {} catch MusicError.http(400) {}
         }
-        let variants: [Variant] = try await request("tracks/\(segment(track.playbackID))/download-info")
-        let supported = variants.filter { ["mp3", "aac"].contains($0.codec.lowercased()) }
-        let ranked = supported.sorted {
-            if ($0.preview ?? false) != ($1.preview ?? false) { return !($0.preview ?? false) }
-            return ($0.bitrateInKbps ?? 0) > ($1.bitrateInKbps ?? 0)
+        try Task.checkCancellation()
+        return try await catalogStream(for: track, excluding: failed)
+    }
+
+    private struct ListedStream: Decodable {
+        let codec: String; let bitrateInKbps: Int?; let preview: Bool?
+        let downloadInfoUrl: String; let direct: Bool?
+    }
+
+    private func catalogStream(for track: Track, excluding failed: PlaybackStreamIdentity? = nil) async throws -> StreamDescriptor {
+        let variants: [ListedStream] = try await request("tracks/\(segment(track.playbackID))/download-info")
+        let supported = variants.filter { variant in
+            guard let format = PlaybackAudioFormat(rawValue: variant.codec.lowercased()) else { return false }
+            guard let failed else { return true }
+            guard failed.format != format else { return false }
+            if variant.direct == true, let url = try? trustedURL(variant.downloadInfoUrl) {
+                return streamIdentity(url, format: format, transport: .catalog).isAlternative(to: failed)
+            }
+            return true
         }
-        guard let variant = ranked.first else { throw MusicError.unavailable }
+        let ranked = supported.sorted { leftVariant, rightVariant in
+            if (leftVariant.preview ?? false) != (rightVariant.preview ?? false) { return !(leftVariant.preview ?? false) }
+            if let failed {
+                let formats = failed.format.alternatives
+                let left = formats.firstIndex { $0.rawValue == leftVariant.codec.lowercased() } ?? formats.count
+                let right = formats.firstIndex { $0.rawValue == rightVariant.codec.lowercased() } ?? formats.count
+                if left != right { return left < right }
+            }
+            return (leftVariant.bitrateInKbps ?? 0) > (rightVariant.bitrateInKbps ?? 0)
+        }
+        guard let variant = ranked.first, let format = PlaybackAudioFormat(rawValue: variant.codec.lowercased()) else {
+            throw failed == nil ? MusicError.unavailable : MusicError.noCompatibleStream
+        }
         let source = try trustedURL(variant.downloadInfoUrl)
-        if variant.direct == true { return StreamDescriptor(url: source, preview: variant.preview ?? false, bitrate: variant.bitrateInKbps ?? 0) }
+        if variant.direct == true {
+            let identity = streamIdentity(source, format: format, transport: .catalog)
+            if let failed, !identity.isAlternative(to: failed) { throw MusicError.noCompatibleStream }
+            return StreamDescriptor(url: source, preview: variant.preview ?? false, bitrate: variant.bitrateInKbps ?? 0, identity: identity)
+        }
         let data = try await externalData(source)
         let parser = StreamXML()
         let fields = try parser.decode(data)
@@ -269,17 +312,34 @@ struct ArtistPage: Decodable {
         let bytes = Data(("XGRlBW9FXlekgbPrRHuSiA" + String(path.dropFirst()) + salt).utf8)
         let signature = Insecure.MD5.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
         let url = try trustedURL("https://\(host)/get-mp3/\(signature)/\(timestamp)\(path)")
-        return StreamDescriptor(url: url, preview: variant.preview ?? false, bitrate: variant.bitrateInKbps ?? 0)
+        let identity = streamIdentity(url, format: format, transport: .catalog)
+        if let failed, !identity.isAlternative(to: failed) { throw MusicError.noCompatibleStream }
+        return StreamDescriptor(url: url, preview: variant.preview ?? false, bitrate: variant.bitrateInKbps ?? 0, identity: identity)
     }
 
-    private func fileStream(for track: Track, transport: String, quality: String) async throws -> StreamDescriptor {
+    private func streamIdentity(_ url: URL, format: PlaybackAudioFormat, transport: PlaybackStreamTransport) -> PlaybackStreamIdentity {
+        var path = url.path
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        if parts.count > 3, parts[0] == "get-mp3", parts[1].count == 32, !parts[2].isEmpty, parts[2].allSatisfy(\.isNumber) {
+            path = "/get-mp3/" + parts.dropFirst(3).joined(separator: "/")
+        }
+        // Signed query parameters and the legacy signing prefix are not media identity.
+        let key = (url.host?.lowercased() ?? "") + path
+        let fingerprint = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+        return PlaybackStreamIdentity(format: format, transport: transport, fingerprint: fingerprint)
+    }
+
+    private func fileStream(for track: Track, transport: String, quality: String,
+                            formats: [PlaybackAudioFormat],
+                            excluding failed: PlaybackStreamIdentity? = nil) async throws -> StreamDescriptor {
         struct File: Decodable {
             let trackId: MusicID; let codec: String; let bitrate: Int?
             let transport: String; let url: String; let key: String?
+            let preview: Bool?
         }
         struct Result: Decodable { let downloadInfo: File }
         let timestamp = String(Int(Date().timeIntervalSince1970))
-        let codecs = ["aac-mp4", "aac", "mp3"]
+        let codecs = formats.map(\.rawValue)
         let message = timestamp + track.id.value + quality + codecs.joined() + transport
         let key = SymmetricKey(data: Data("kzqU4XhfCaY6B6JTHODeq5".utf8))
         let signature = Data(HMAC<SHA256>.authenticationCode(for: Data(message.utf8), using: key)).base64EncodedString().dropLast()
@@ -287,13 +347,19 @@ struct ArtistPage: Decodable {
             "quality": quality, "codecs": codecs.joined(separator: ","), "transports": transport, "sign": String(signature)],
             headers: ["X-Yandex-Music-Client": "YandexMusicDesktopAppWindows/5.95.0"])
         let file = result.downloadInfo
-        guard file.trackId == track.id, codecs.contains(file.codec) else { throw MusicError.unavailable }
+        guard file.trackId == track.id, let format = PlaybackAudioFormat(rawValue: file.codec.lowercased()), formats.contains(format) else { throw MusicError.unavailable }
         let url = try trustedURL(file.url)
-        if file.transport == "raw" { return StreamDescriptor(url: url, preview: false, bitrate: file.bitrate ?? 0) }
+        if file.transport == "raw" {
+            let identity = streamIdentity(url, format: format, transport: .direct)
+            if let failed, !identity.isAlternative(to: failed) { throw MusicError.noCompatibleStream }
+            return StreamDescriptor(url: url, preview: file.preview ?? false, bitrate: file.bitrate ?? 0, identity: identity)
+        }
+        if failed != nil { throw MusicError.noCompatibleStream }
         guard file.transport == "encraw", let key = file.key else { throw MusicError.unavailable }
         // The key is supplied by the service for this file, never guessed or persisted.
         let audio = try await temporaryAudio(from: url, key: key, codec: file.codec)
-        return StreamDescriptor(url: audio, preview: false, bitrate: file.bitrate ?? 0, temporary: true)
+        return StreamDescriptor(url: audio, preview: file.preview ?? false, bitrate: file.bitrate ?? 0,
+                                temporary: true, identity: streamIdentity(url, format: format, transport: .existingTemporary))
     }
 
     private func temporaryAudio(from url: URL, key: String, codec: String) async throws -> URL {
@@ -417,7 +483,7 @@ struct ArtistPage: Decodable {
         switch status {
         case 200...299: return
         case 401: throw MusicError.unauthorized
-        case 403: throw MusicError.forbidden
+        case 403, 451: throw MusicError.forbidden
         case 429: throw MusicError.rateLimited
         default: throw MusicError.http(status)
         }

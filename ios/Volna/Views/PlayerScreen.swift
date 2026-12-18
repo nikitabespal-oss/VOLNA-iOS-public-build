@@ -42,20 +42,11 @@ struct PlayerScreen: View {
                             metadata(song).frame(height: 64)
                             Color.clear.frame(height: 12)
                             PlayerScrubber().frame(height: 44)
+                            PlaybackStatusNotice()
                             Color.clear.frame(height: 12)
                             transport.frame(height: 80)
                             Color.clear.frame(height: 12)
                             lowerActions(song).frame(height: 46)
-                            if let loading = playback.loadingPlaybackLabel {
-                                Text(loading).font(.caption).foregroundStyle(.secondary)
-                                    .padding(.top, 14).accessibilityIdentifier("player-loading-status")
-                            }
-                            if let error = playback.errorMessage, !playback.busy {
-                                HStack(alignment: .top, spacing: 12) {
-                                    Text(error).font(.caption).foregroundStyle(.secondary)
-                                    Button("Повторить") { playback.retryCurrent() }.font(.caption.bold())
-                                }.padding(.top, 14)
-                            }
                         }
                         .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 10)
                         .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .top)
