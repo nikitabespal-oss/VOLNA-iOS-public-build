@@ -59,7 +59,8 @@ def verify(path, native=False):
             inspect_binary(data,exe)
             if native:
                 local=Path(work)/exe;local.write_bytes(data)
-                subprocess.run(["xcrun","lipo","-verify_arch","arm64",str(local)], check=True)
+                architectures = subprocess.check_output(["xcrun", "lipo", "-archs", str(local)], text=True).split()
+                check(architectures == ["arm64"], exe + ": unexpected architecture from lipo")
         point=child["NSExtension"]
         check(point["NSExtensionPointIdentifier"]=="com.apple.networkextension.packet-tunnel" and point["NSExtensionPrincipalClass"]=="ProxyIPTunnel.PacketTunnelProvider","Incorrect extension registration")
         check(APP+"/tun2proxy-LICENSE.txt" in paths, "Missing third-party license")
