@@ -1,0 +1,35 @@
+name: ProxyIP unsigned iPhone IPA
+on:
+  push:
+    branches:
+      - ci/proxyip-0.1.0-20261219
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Show build environment
+        run: xcodebuild -version && xcodebuild -showsdks
+      - name: Test settings without a network connection
+        run: bash App/test-settings.sh
+      - name: Test packet filtering and engine readiness frames offline
+        run: bash Tunnel/Tests/test-frames.sh
+      - name: Build and verify arm64 IPA
+        run: bash Scripts/build-ipa.sh
+      - name: Upload IPA, checksum and signing templates
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ProxyIP-0.1.0-unsigned
+          path: |
+            out/ProxyIP-0.1.0-unsigned.ipa
+            out/ProxyIP-0.1.0-unsigned.ipa.sha256
+            Build/App.entitlements
+            Build/Tunnel.entitlements
+          if-no-files-found: error
+          retention-days: 14
